@@ -1,0 +1,227 @@
+<view class="workbench">
+  <view class="hero">
+    <view class="hero-content">
+      <text class="hero-kicker">轻印 · 设备验证</text>
+      <text class="hero-title">家庭打印工作台</text>
+      <text class="hero-caption">通过家庭 Wi-Fi 连接 Mac，预览文件和验证 AirPrint。</text>
+    </view>
+    <view class="hero-art" aria-hidden="true">
+      <view class="art-sheet"><view class="art-rule"></view><view class="art-rule short"></view></view>
+      <view class="art-printer"><view class="art-light"></view><view class="art-slot"></view></view>
+      <view class="art-output"></view>
+    </view>
+  </view>
+
+  <view class="card connection-card">
+    <view class="card-heading">
+      <text class="card-title">连接到 Mac</text>
+      <view class="status status-{{connectionStatus}}">
+        <view class="status-dot"></view><text>{{connectionText}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{connectedAddress}}" class="connection-summary">
+      <text class="address">{{connectedAddress}}</text>
+      <text class="helper">{{isHttp ? '可信局域网 HTTP · 明文传输' : 'HTTPS · TLS'}}{{hubVersion ? ' · Hub ' + hubVersion : ''}}</text>
+    </view>
+    <text wx:else class="helper">在 Mac 上打开轻印 Hub，获取短时配对二维码。</text>
+
+    <view wx:if="{{pairingBusy}}" class="actions">
+      <button class="button secondary" bindtap="cancelPair">取消等待</button>
+    </view>
+    <view wx:elif="{{!connectedAddress}}" class="actions">
+      <button class="button {{showManual ? 'secondary' : 'primary'}} grow" bindtap="scanPair">扫描配对二维码</button>
+      <button class="button secondary" bindtap="toggleManual">{{showManual ? '收起手动配对' : '手动配对'}}</button>
+    </view>
+    <view wx:else class="actions">
+      <button class="button secondary grow" bindtap="refreshConnection" disabled="{{connectionStatus === 'checking'}}">刷新连接</button>
+      <button class="button secondary" bindtap="toggleManual" disabled="{{transferBusy || printBusy}}">{{showManual ? '收起手动配对' : '重新配对'}}</button>
+    </view>
+
+    <view wx:if="{{showManual && !pairingBusy}}" class="manual-form">
+      <text class="helper">输入 Mac 上显示的地址。省略前缀时使用 HTTPS。使用 HTTP 时请完整输入地址。</text>
+      <label class="field">
+        <text class="field-label">Hub 地址</text>
+        <input class="input" aria-label="Hub 地址" placeholder="192.168.1.23:8765" value="{{address}}" maxlength="255" bindinput="editAddress" />
+      </label>
+      <label class="field">
+        <text class="field-label">8 位配对码</text>
+        <input class="input code" aria-label="8 位配对码" type="number" value="{{code}}" placeholder="来自 Mac" maxlength="8" bindinput="editCode" />
+      </label>
+      <view class="actions">
+        <button class="button primary grow" bindtap="manualPair" disabled="{{transferBusy || printBusy}}">请求配对</button>
+        <button wx:if="{{connectedAddress}}" class="button secondary" bindtap="scanPair" disabled="{{transferBusy || printBusy}}">扫码配对</button>
+      </view>
+    </view>
+
+    <text wx:if="{{connectionMessage}}" class="notice {{pairingBusy ? 'notice-progress' : ''}}" aria-live="polite">{{connectionMessage}}</text>
+    <button class="link" bindtap="toggleDiagnostics">{{showDiagnostics ? '收起诊断' : '连接诊断'}}</button>
+    <view wx:if="{{showDiagnostics}}" class="diagnostic">
+      <text wx:if="{{deviceInfo}}" class="helper">{{deviceInfo}}</text>
+      <text wx:if="{{networkLabel}}" class="helper">手机网络 · {{networkLabel}}</text>
+      <text class="diagnostic-item">确认手机和 Mac 在同一家庭 Wi-Fi。访客网络可能隔离设备。</text>
+      <text class="diagnostic-item">在手机系统的微信权限中允许访问本地网络。</text>
+      <text class="diagnostic-item">确认 Hub 正在运行，Mac 已唤醒，防火墙允许访问 Hub 的端口。</text>
+      <text class="diagnostic-item">VPN 或 VLAN 隔离设备时，请切换至同一家庭网络后重试。</text>
+      <view class="actions">
+        <button class="button secondary" bindtap="openSystemPermissions">手机权限设置</button>
+        <button wx:if="{{connectedAddress}}" class="button secondary" bindtap="disconnect" disabled="{{transferBusy || printBusy || pairingBusy}}">移除此手机连接</button>
+      </view>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="card-heading"><text class="card-title">文件传输</text></view>
+    <text wx:if="{{connectionStatus !== 'online'}}" class="helper">连接到 Mac 后即可选择文件。</text>
+    <block wx:else>
+      <view class="source-grid">
+        <button class="source" bindtap="selectChatFile" disabled="{{transferBusy || pairingBusy}}">
+          <view class="file-symbol" aria-hidden="true"><view></view><view></view></view>
+          <text>聊天文件</text>
+          <text class="source-detail">PDF、JPG、PNG、WebP</text>
+        </button>
+        <button class="source" bindtap="selectPhoto" disabled="{{transferBusy || pairingBusy}}">
+          <view class="image-symbol" aria-hidden="true"><view></view></view>
+          <text>相册 / 拍照</text>
+          <text class="source-detail">选择原图</text>
+        </button>
+      </view>
+
+      <view wx:if="{{fileName}}" class="file-detail">
+        <view class="file-meta"><text class="file-name">{{fileName}}</text><text class="helper">{{fileSize}}</text></view>
+        <view class="inline-field">
+          <view class="field-copy">
+            <text class="field-label">敏感文件</text>
+            <text class="helper">请手动标记证件照等敏感内容。</text>
+          </view>
+          <switch color="#17352D" checked="{{sensitive}}" disabled="{{transferBusy || pairingBusy || passwordRequired}}" aria-label="标记为敏感文件" bindchange="markSensitive" />
+        </view>
+        <label wx:if="{{passwordRequired}}" class="field password-field">
+          <text class="field-label">PDF 密码</text>
+          <input class="input" aria-label="PDF 密码" password="{{true}}" value="{{password}}" maxlength="256" bindinput="editPassword" placeholder="仅用于本次转换" />
+        </label>
+        <progress wx:if="{{uploading}}" percent="{{uploadProgress}}" activeColor="#376653" backgroundColor="#DDE4DF" stroke-width="5" show-info />
+        <view class="actions">
+          <button class="button secondary grow" bindtap="uploadSelected" disabled="{{transferBusy || pairingBusy}}">{{uploading ? '正在上传' : '上传文件'}}</button>
+          <button wx:if="{{uploading}}" class="button secondary" bindtap="abortUpload">取消上传</button>
+        </view>
+      </view>
+
+      <view wx:if="{{asset}}" class="file-detail">
+        <view class="file-meta">
+          <text class="file-name">{{asset.name}}</text>
+          <text class="helper">已上传{{asset.pageCount ? ' · ' + asset.pageCount + ' 页' : ''}}{{assetSensitive ? ' · 敏感' : ''}}</text>
+        </view>
+        <view class="actions">
+          <button class="button secondary grow" bindtap="openAsset" disabled="{{transferBusy || pairingBusy}}">预览</button>
+          <button wx:if="{{asset.mime === 'application/pdf'}}" class="button secondary" bindtap="downloadOriginal" disabled="{{transferBusy || pairingBusy}}">下载并打开 PDF</button>
+          <button wx:else class="button secondary" bindtap="savePhoto" disabled="{{transferBusy || pairingBusy}}">保存到相册</button>
+        </view>
+        <view wx:if="{{previewPath}}" class="preview">
+          <image class="preview-image" src="{{previewPath}}" mode="widthFix" lazy-load bindtap="viewPageImage" aria-label="放大文件预览" />
+          <view class="pager" wx:if="{{asset.pageCount > 1}}">
+            <button class="button secondary" bindtap="previousPage" disabled="{{transferBusy || pairingBusy || assetPage <= 1}}">上一页</button>
+            <text class="helper">{{assetPage}} / {{asset.pageCount}}</text>
+            <button class="button secondary" bindtap="nextPage" disabled="{{transferBusy || pairingBusy || assetPage >= asset.pageCount}}">下一页</button>
+          </view>
+        </view>
+      </view>
+    </block>
+    <text wx:if="{{transferMessage}}" class="notice" aria-live="polite">{{transferMessage}}</text>
+    <button wx:if="{{showPermissionSettings}}" class="link" bindtap="openWechatPermissions">微信小程序权限设置</button>
+  </view>
+
+  <view class="card">
+    <view class="card-heading"><text class="card-title">打印验证</text></view>
+    <text wx:if="{{connectionStatus !== 'online'}}" class="helper">连接到 Mac 后查看系统打印队列。</text>
+    <block wx:else>
+      <view wx:if="{{hasPrinter}}" class="queues">
+        <view class="queue" wx:for="{{printers}}" wx:key="id">
+          <text class="queue-name">{{item.name}}</text>
+          <text class="helper">{{item.status}}{{item.verified ? '' : ' · 待实测'}}</text>
+        </view>
+      </view>
+      <text wx:else class="helper">尚未发现队列。在 Mac 的「打印机与扫描仪」中添加 AirPrint 队列。</text>
+
+      <block wx:if="{{ready}}">
+        <view class="file-detail">
+          <text class="queue-name">打印就绪预览</text>
+          <text class="helper">{{printSummary}}</text>
+          <view class="stats">
+            <view><text class="stat-number">{{ready.contentPages}}</text><text>内容页</text></view>
+            <view><text class="stat-number">{{ready.outputSides}}</text><text>每份输出面</text></view>
+            <view><text class="stat-number">{{ready.sheetsPerCopy}}</text><text>每份纸数</text></view>
+            <view><text class="stat-number">{{ready.totalSheets}}</text><text>预计总纸数</text></view>
+          </view>
+          <text wx:if="{{printWarning}}" class="notice">{{printWarning}}</text>
+          <view wx:if="{{readyImage}}" class="preview">
+            <image class="preview-image" src="{{readyImage}}" mode="widthFix" lazy-load bindtap="viewReadyImage" aria-label="放大打印就绪预览" />
+            <view wx:if="{{ready.readyPageCount > 1}}" class="pager">
+              <button class="button secondary" bindtap="previousReadyPage" disabled="{{printBusy || pairingBusy || readyPage <= 1}}">上一面</button>
+              <text class="helper">{{readyPage}} / {{ready.readyPageCount}}</text>
+              <button class="button secondary" bindtap="nextReadyPage" disabled="{{printBusy || pairingBusy || readyPage >= ready.readyPageCount}}">下一面</button>
+            </view>
+          </view>
+          <button wx:else class="button secondary full" bindtap="showReadyImage" disabled="{{printBusy || pairingBusy}}">查看打印就绪预览</button>
+          <view wx:if="{{job}}" class="job-status" aria-live="polite">
+            <text class="field-label">{{jobLabel}}</text>
+            <text wx:if="{{job.spoolId}}" class="helper">系统队列号 {{job.spoolId}}</text>
+            <view class="actions">
+              <button class="button secondary" bindtap="refreshJob" disabled="{{printBusy || pairingBusy}}">刷新任务</button>
+              <button wx:if="{{canCancel}}" class="button secondary" bindtap="cancelJob" disabled="{{printBusy || pairingBusy}}">请求取消</button>
+            </view>
+          </view>
+          <button wx:if="{{readyForPrinter && !job}}" class="button primary full" bindtap="submitPrint" disabled="{{printBusy || pairingBusy || (!readyImage && !retrySubmission)}}">{{retrySubmission ? '以原编号确认任务' : '确认打印'}}</button>
+          <view class="actions">
+            <button class="button {{readyForPrinter ? 'secondary' : 'primary'}} grow" bindtap="saveReadyPdf" disabled="{{printBusy || pairingBusy}}">下载打印就绪 PDF</button>
+            <button class="button secondary" bindtap="clearPreview" disabled="{{printBusy || pairingBusy}}">开始新验证</button>
+          </view>
+        </view>
+      </block>
+
+      <view wx:elif="{{asset}}" class="file-detail print-form">
+        <label class="field">
+          <text class="field-label">输出到</text>
+          <picker aria-label="输出到" range="{{printerOptions}}" value="{{printerIndex}}" bindchange="selectPrinter" disabled="{{printBusy || pairingBusy}}">
+            <view class="input picker">{{printerOptions[printerIndex]}}</view>
+          </picker>
+        </label>
+
+        <label wx:if="{{comboOptions.length}}" class="field">
+          <text class="field-label">实测组合</text>
+          <picker aria-label="实测组合" range="{{comboOptions}}" value="{{comboIndex}}" bindchange="selectCombination" disabled="{{printBusy || pairingBusy}}">
+            <view class="input picker multiline">{{comboIndex >= 0 ? comboOptions[comboIndex] : '选择实测组合'}}</view>
+          </picker>
+        </label>
+
+        <view class="form-grid">
+          <label class="field">
+            <text class="field-label">页码</text>
+            <input class="input" aria-label="页码" value="{{pageRange}}" maxlength="1024" placeholder="all 或 1-3,5" bindinput="editPageRange" />
+          </label>
+          <label class="field">
+            <text class="field-label">份数</text>
+            <input class="input" aria-label="份数" type="number" value="{{copies}}" maxlength="2" bindinput="editCopies" />
+          </label>
+          <label class="field">
+            <text class="field-label">排序</text>
+            <picker aria-label="排序" range="{{pageOrders}}" value="{{pageOrderIndex}}" bindchange="selectOrder">
+              <view class="input picker">{{pageOrders[pageOrderIndex]}}</view>
+            </picker>
+          </label>
+          <label class="field">
+            <text class="field-label">排版</text>
+            <picker aria-label="排版" range="{{nUpOptions}}" value="{{nUpIndex}}" bindchange="selectNUp">
+              <view class="input picker">{{nUpOptions[nUpIndex]}}</view>
+            </picker>
+          </label>
+        </view>
+        <button class="button primary full" bindtap="producePreview" disabled="{{printBusy || pairingBusy || (printerIndex > 0 && (!comboOptions.length || comboIndex < 0))}}">{{printBusy ? '正在准备' : '生成打印预览'}}</button>
+      </view>
+      <text wx:else class="helper section-note">上传一份文件后，可生成打印就绪预览并导出 PDF。</text>
+    </block>
+    <text wx:if="{{printMessage}}" class="notice" aria-live="polite">{{printMessage}}</text>
+  </view>
+
+  <button class="link privacy" bindtap="openPrivacy">小程序隐私指引</button>
+</view>

@@ -1,0 +1,21 @@
+{
+  "appid": "touristappid",
+  "projectname": "PrintStudio",
+  "description": "轻印 P0 真机验证",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "./",
+  "libVersion": "3.4.10",
+  "packOptions": {
+    "ignore": [
+      {"type": "folder", "value": "node_modules"},
+      {"type": "file", "value": "package.json"},
+      {"type": "file", "value": "package-lock.json"},
+      {"type": "file", "value": "tsconfig.json"}
+    ]
+  },
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "useCompilerPlugins": ["typescript"]
+  }
+}

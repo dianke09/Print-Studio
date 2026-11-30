@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.DS_Store
+node_modules/
+project.private.config.json
+data/
+*.sqlite3*
+admin-token
+capability-profile.json
+*.pem
+*.key

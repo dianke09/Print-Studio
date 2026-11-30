@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+
+project_dir="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+if [[ -x "$project_dir/.venv/bin/python" ]]; then
+  exec "$project_dir/.venv/bin/python" "$project_dir/deploy/manage.py" "$@"
+fi
+exec uv run --project "$project_dir" --locked --no-python-downloads --python 3.12 python "$project_dir/deploy/manage.py" "$@"

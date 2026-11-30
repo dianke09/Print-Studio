@@ -1,0 +1,122 @@
+"""Shared local runtime for the separate device and administration listeners."""
+
+from collections import deque
+import fcntl
+import logging
+from pathlib import Path
+import platform
+import shutil
+from threading import Event, Lock, Thread
+import time
+
+from .documents_bridge import DocumentWorker
+from .errors import HubError
+from .printing import PrintService
+from .settings import Settings
+from .store import Store
+
+logger = logging.getLogger(__name__)
+
+
+class AttemptLimiter:
+    def __init__(self):
+        self.lock = Lock()
+        self.events: dict[str, deque[float]] = {}
+
+    def check(self, peer: str, action: str, limit: int) -> None:
+        now = time.monotonic()
+        with self.lock:
+            for key, queue in list(self.events.items()):
+                while queue and queue[0] <= now - 60:
+                    queue.popleft()
+                if not queue:
+                    self.events.pop(key)
+            shared = self.events.setdefault(f"{action}:all", deque())
+            source = self.events.setdefault(f"{action}:{peer}", deque())
+            if len(source) >= limit or len(shared) >= 5 * limit:
+                raise HubError(429, "PAIR_RATE_LIMIT", "配对尝试过多，请一分钟后重试", retryable=True)
+            source.append(now)
+            shared.append(now)
+
+
+class Runtime:
+    def __init__(self, settings: Settings, print_adapter=None):
+        self.settings = settings
+        self.store = Store(settings.data_dir)
+        self.documents = DocumentWorker(self.store.temporary)
+        self.print_adapter = print_adapter
+        self.limiter = AttemptLimiter()
+        self.stop = Event()
+        self.threads: list[Thread] = []
+        self.instance_lock = None
+        self.hub_id = ""
+
+    def start(self) -> None:
+        self.store.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.instance_lock = (self.store.directory / "hub.lock").open("a")
+        locked = False
+        try:
+            fcntl.flock(self.instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+            self.store.initialize()
+            self.hub_id = self.store.hub_id
+            profile = self.settings.profile or self.store.directory / "capability-profile.json"
+            self.printing = PrintService(self.store.database, profile, adapter=self.print_adapter)
+            self.stop.clear()
+            self.threads = [
+                Thread(target=self.printing.run, args=(self.stop,), name="print-dispatch", daemon=True),
+                Thread(target=self._maintenance, name="asset-cleanup", daemon=True),
+            ]
+            for thread in self.threads:
+                thread.start()
+        except BaseException:
+            if locked:
+                self.shutdown()
+            else:
+                self.instance_lock.close()
+                self.instance_lock = None
+            raise
+
+    def shutdown(self) -> None:
+        self.stop.set()
+        deadline = time.monotonic() + 25
+        for thread in self.threads:
+            if thread.ident is not None:
+                thread.join(timeout=max(0, deadline - time.monotonic()))
+        if any(thread.is_alive() for thread in self.threads):
+            logger.warning("Hub process is exiting while a worker is still stopping")
+            return
+        self.threads = []
+        if self.instance_lock:
+            self.instance_lock.close()
+            self.instance_lock = None
+
+    def _maintenance(self) -> None:
+        while not self.stop.wait(60):
+            try:
+                self.store.cleanup()
+            except Exception:
+                logger.exception("Storage maintenance failed")
+
+    def check_disk(self) -> None:
+        if shutil.disk_usage(self.store.directory).free < self.settings.min_free_bytes:
+            raise HubError(503, "DISK_SPACE_LOW", "Hub 剩余空间不足，请在 Mac 上清理磁盘", retryable=True)
+
+    def diagnostics(self) -> dict:
+        return {
+            "hubId": self.hub_id,
+            "platform": platform.system(),
+            "architecture": platform.machine(),
+            "osVersion": platform.mac_ver()[0] or platform.release(),
+            "baseUrl": self.settings.base_url,
+            "lanCidr": self.settings.lan_cidr,
+            "transport": self.settings.transport,
+            "freeBytes": shutil.disk_usage(self.store.directory).free,
+            "printWorker": self.threads[0].is_alive(),
+            "printers": self.printing.list_printers(),
+            "libreOfficePresent": bool(shutil.which("soffice") or Path(
+                "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            ).is_file()),
+            "model": "P0_DEFERRED",
+            "scanner": "P0_S_NOT_VERIFIED",
+        }

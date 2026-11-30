@@ -1,0 +1,11 @@
+{
+  "model": "DCP-T735DW",
+  "region": "CN",
+  "adapter": "macos-airprint",
+  "queueName": null,
+  "queueUri": null,
+  "macOS": null,
+  "fingerprint": null,
+  "verifiedAt": null,
+  "verifiedCombinations": []
+}

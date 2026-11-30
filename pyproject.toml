@@ -1,0 +1,25 @@
+[project]
+name = "print-studio-hub"
+version = "0.0.1"
+description = "Print Studio · 轻印 P0 Mac and WeChat validation"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi==0.135.1",
+    "pillow==12.1.1",
+    "pikepdf==10.3.0",
+    "pypdfium2==5.5.0",
+    "python-multipart==0.0.22",
+    "qrcode==8.2",
+    "reportlab==4.4.10",
+    "uvicorn==0.41.0",
+]
+
+[dependency-groups]
+dev = ["httpx==0.28.1", "pytest==9.0.2"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

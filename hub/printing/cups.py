@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import getpass
+import http.client
+import os
+import platform
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from . import ipp
+from .types import (
+    ATTEMPT_TITLE,
+    QUEUE_NAME,
+    DeliveryUnavailable,
+    OutcomeUnknown,
+    PrinterQueue,
+    SpoolObservation,
+)
+
+
+SYSTEM_CUPS_PATHS = {
+    "lp": "/usr/bin/lp",
+    "lpstat": "/usr/bin/lpstat",
+    "lpoptions": "/usr/bin/lpoptions",
+    "cancel": "/usr/bin/cancel",
+}
+OPTION_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
+OPTION_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@+/,-]{0,127}")
+BLOCKED_PROBE_OPTIONS = {"number-up", "page-ranges", "copies", "job-name", "outputorder"}
+STATE_MAP = {
+    3: "Submitted",
+    4: "NeedsAttention",
+    5: "Submitted",
+    6: "NeedsAttention",
+    7: "Cancelled",
+    8: "Failed",
+    9: "Completed",
+}
+NEEDS_ATTENTION_REASONS = (
+    "media-empty", "media-jam", "media-needed", "offline", "unable-to-connect", "door-open",
+)
+
+
+def validate_option(key: str, value: str) -> None:
+    if not OPTION_KEY.fullmatch(key) or not OPTION_VALUE.fullmatch(value):
+        raise ValueError("Unsupported CUPS option syntax")
+    if key.casefold() in BLOCKED_PROBE_OPTIONS:
+        raise ValueError("This CUPS option is controlled by Print Studio")
+
+
+def validate_queue(name: str) -> None:
+    if not QUEUE_NAME.fullmatch(name):
+        raise ValueError("Invalid CUPS queue name")
+
+
+def spool_job_number(queue: str, spool_id: str) -> int:
+    validate_queue(queue)
+    match = re.fullmatch(re.escape(queue) + r"-([1-9][0-9]{0,9})", spool_id)
+    if not match:
+        raise ValueError("Invalid CUPS job ID for this queue")
+    job_id = int(match.group(1))
+    if job_id > 2_147_483_647:
+        raise ValueError("Invalid CUPS job ID for this queue")
+    return job_id
+
+
+class CUPSAdapter:
+    name = "macos-airprint"
+
+    @property
+    def available(self) -> bool:
+        return platform.system() == "Darwin" and all(
+            Path(path).is_file() and os.access(path, os.X_OK)
+            for path in SYSTEM_CUPS_PATHS.values()
+        )
+
+    def _run(
+        self, command: str, args: list[str], *, timeout: float = 5,
+    ) -> subprocess.CompletedProcess[str]:
+        if not self.available:
+            raise DeliveryUnavailable("macOS system CUPS is unavailable")
+        environment = os.environ.copy()
+        for setting in ("CUPS_SERVER", "IPP_PORT", "CUPS_ENCRYPTION", "LPDEST", "PRINTER"):
+            environment.pop(setting, None)
+        environment["LC_ALL"] = "C"
+        return subprocess.run(
+            [SYSTEM_CUPS_PATHS[command], "-h", "/var/run/cupsd", *args],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False,
+            input="", text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, env=environment, check=False,
+        )
+
+    def discover(self) -> list[PrinterQueue]:
+        if not self.available:
+            return []
+        try:
+            uris = self._run("lpstat", ["-v"])
+            statuses = self._run("lpstat", ["-p", "-d"])
+            job_admission = self._run("lpstat", ["-a"])
+        except (OSError, subprocess.SubprocessError, DeliveryUnavailable):
+            return []
+        queue_states: dict[str, str] = {}
+        default_queue = None
+        for line in statuses.stdout.splitlines():
+            default_match = re.match(r"system default destination: (\S+)$", line)
+            status_match = re.match(r"printer (\S+) (.+)$", line)
+            if default_match:
+                default_queue = default_match.group(1)
+            if status_match:
+                name, status = status_match.groups()
+                if status.startswith("disabled"):
+                    queue_states[name] = "stopped"
+                elif status.startswith("now printing"):
+                    queue_states[name] = "processing"
+                elif status.startswith("is idle"):
+                    queue_states[name] = "idle"
+        admission: dict[str, bool] = {}
+        for line in job_admission.stdout.splitlines():
+            match = re.match(r"(\S+) (not accepting|accepting) requests", line)
+            if match:
+                admission[match.group(1)] = match.group(2) == "accepting"
+        queues = []
+        for line in uris.stdout.splitlines():
+            match = re.match(r"device for (\S+): (\S+)$", line)
+            if not match:
+                continue
+            name, uri = match.groups()
+            if not QUEUE_NAME.fullmatch(name):
+                continue
+            attributes = self._read_printer(name)
+            ipp_admission = attributes.get("printer-is-accepting-jobs", [None])[0]
+            ipp_state = attributes.get("printer-state", [None])[0]
+            queues.append(PrinterQueue(
+                name=name, uri=uri, system_version=platform.mac_ver()[0],
+                raw_options=self._get_options(name),
+                accepting_jobs=ipp_admission if type(ipp_admission) is bool else admission.get(name),
+                queue_state={3: "idle", 4: "processing", 5: "stopped"}.get(
+                    ipp_state, queue_states.get(name, "unknown"),
+                ),
+                default=name == default_queue, ipp_attributes=attributes,
+            ))
+        return queues
+
+    @staticmethod
+    def _read_printer(queue: str) -> ipp.Decoded:
+        try:
+            return ipp.read_printer(queue)
+        except (OSError, http.client.HTTPException, ValueError):
+            return {}
+
+    def _get_options(self, queue: str) -> dict[str, list[str]]:
+        try:
+            result = self._run("lpoptions", ["-p", queue, "-l"])
+        except (OSError, subprocess.SubprocessError, DeliveryUnavailable):
+            return {}
+        if result.returncode:
+            return {}
+        options = {}
+        for line in result.stdout.splitlines():
+            label, _, values = line.partition(":")
+            key = label.split("/", 1)[0]
+            if values and OPTION_KEY.fullmatch(key):
+                options[key] = values.split()
+        return options
+
+    def submit(
+        self, queue: str, title: str, file_path: Path, options: dict[str, str],
+    ) -> str:
+        validate_queue(queue)
+        if not ATTEMPT_TITLE.fullmatch(title):
+            raise ValueError("Invalid Print Studio attempt title")
+        args = ["-d", queue, "-n", "1", "-t", title, "-o", "number-up=1",
+                "-o", "outputorder=normal"]
+        for key, value in sorted(options.items()):
+            validate_option(key, value)
+            args.extend(["-o", f"{key}={value}"])
+        args.extend(["--", str(file_path.resolve())])
+        try:
+            result = self._run("lp", args, timeout=20)
+        except subprocess.TimeoutExpired as error:
+            raise OutcomeUnknown("CUPS did not confirm submission in time") from error
+        except OSError as error:
+            raise DeliveryUnavailable("Could not start system lp") from error
+        match = re.search(r"^request id is (\S+)\s+\(", result.stdout, re.MULTILINE)
+        if result.returncode or not match:
+            raise OutcomeUnknown("CUPS did not return a confirmed job ID")
+        spool_id = match.group(1)
+        try:
+            spool_job_number(queue, spool_id)
+        except ValueError as error:
+            raise OutcomeUnknown("CUPS returned an unexpected job ID") from error
+        return spool_id
+
+    def find_attempt(self, queue: str, title: str, started_at: float) -> str | None:
+        validate_queue(queue)
+        if not self.available or not ATTEMPT_TITLE.fullmatch(title):
+            return None
+        # An exact, persisted random title distinguishes a crashed attempt from all
+        # prior attempts even when a spooler omits the submission timestamp.
+        matching_ids: set[int] = set()
+        try:
+            for which in ("not-completed", "completed"):
+                for job in ipp.read_jobs(queue, getpass.getuser(), which_jobs=which):
+                    job_id = job.get("job-id", [None])[0]
+                    if job.get("job-name") == [title] and isinstance(job_id, int):
+                        if _job_matches_queue(job, queue):
+                            matching_ids.add(job_id)
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
+        if len(matching_ids) == 1:
+            return f"{queue}-{matching_ids.pop()}"
+        return None
+
+    def query(
+        self, queue: str, spool_id: str, *, expected_title: str | None = None,
+    ) -> SpoolObservation | None:
+        job_id = spool_job_number(queue, spool_id)
+        if not self.available:
+            return None
+        try:
+            jobs = ipp.read_jobs(queue, getpass.getuser(), job_id=job_id)
+        except (OSError, http.client.HTTPException, ValueError):
+            jobs = []
+        for job in jobs:
+            if job.get("job-id") != [job_id] or not _job_matches_queue(job, queue):
+                continue
+            if expected_title is not None and job.get("job-name") != [expected_title]:
+                continue
+            state = STATE_MAP.get(job.get("job-state", [None])[0])
+            reasons = tuple(
+                reason for reason in job.get("job-state-reasons", [])
+                if isinstance(reason, str) and OPTION_VALUE.fullmatch(reason)
+            )
+            if state == "Completed" and "job-completed-with-errors" in reasons:
+                state = "Failed"
+            if state in {"Submitted", "NeedsAttention"}:
+                printer_reasons = self._read_printer(queue).get("printer-state-reasons", [])
+                reported_reasons = [
+                    reason for reason in (*reasons, *printer_reasons)
+                    if isinstance(reason, str) and reason.startswith(NEEDS_ATTENTION_REASONS)
+                ]
+                if reported_reasons:
+                    return SpoolObservation("NeedsAttention", tuple(reported_reasons))
+            if state is not None:
+                return SpoolObservation(state, reasons)
+        if expected_title is not None:
+            # lpstat exposes the ID, but cannot prove it still belongs to the
+            # same attempt after a CUPS reset.
+            return None
+        try:
+            active = self._run("lpstat", ["-W", "not-completed", "-o", queue])
+        except (OSError, subprocess.SubprocessError, DeliveryUnavailable):
+            return None
+        if not active.returncode and any(
+            line.split(maxsplit=1)[:1] == [spool_id] for line in active.stdout.splitlines()
+        ):
+            return SpoolObservation("Submitted")
+        return None
+
+    def cancel(self, queue: str, spool_id: str, *, expected_title: str | None = None) -> None:
+        spool_job_number(queue, spool_id)
+        if expected_title is not None:
+            observation = self.query(queue, spool_id, expected_title=expected_title)
+            if observation is None:
+                raise OutcomeUnknown("CUPS could not match this cancellation to the original attempt")
+            if observation.state in {"Completed", "Cancelled", "Failed"}:
+                return
+        try:
+            result = self._run("cancel", [spool_id])
+        except (OSError, subprocess.SubprocessError) as error:
+            raise OutcomeUnknown("CUPS did not confirm the cancellation request") from error
+        if result.returncode:
+            raise OutcomeUnknown("CUPS did not accept the cancellation request")
+
+
+def _job_matches_queue(job: ipp.Decoded, queue: str) -> bool:
+    uris = job.get("job-printer-uri", [])
+    if len(uris) != 1 or not isinstance(uris[0], str):
+        return False
+    return unquote(urlsplit(uris[0]).path) == f"/printers/{queue}"

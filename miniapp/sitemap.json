@@ -1,0 +1,4 @@
+{
+  "desc": "轻印 P0 仅供授权体验成员使用。",
+  "rules": [{"action": "disallow", "page": "*"}]
+}

@@ -1,0 +1,193 @@
+from dataclasses import replace
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import time
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+import pytest
+
+from hub.main import create_admin, create_public
+from hub.printing import MockPrinterAdapter, mock_capability_profile
+from hub.runtime import Runtime
+from hub.settings import Settings
+
+PREFIX = "/api/v1"
+ADMIN = PREFIX + "/admin"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+
+
+def bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def pair_device(public, admin, admin_headers, name="试验手机"):
+    issued = admin.post(ADMIN + "/pair-codes", headers=admin_headers)
+    assert issued.status_code == 201
+    code = issued.json()["data"]
+    start = public.post(PREFIX + "/pair", json={"code": code["code"], "deviceName": name})
+    assert start.status_code == 201
+    session = start.json()["data"]
+    route = PREFIX + f"/pair/{session['sessionId']}/claim"
+    payload = {"pollToken": session["pollToken"]}
+    pending = public.post(route, json=payload)
+    assert pending.json()["data"]["state"] == "pending"
+    assert public.post(PREFIX + "/pair", json={"code": code["code"], "deviceName": name}).status_code == 410
+    assert admin.post(ADMIN + f"/pair/{session['sessionId']}/confirm", headers=admin_headers,
+                      json={"approve": True}).status_code == 200
+    paired = public.post(route, json=payload).json()["data"]
+    assert public.post(route, json=payload).status_code == 410
+    assert paired["hubId"] == json.loads(code["qrPayload"])["hubId"]
+    return paired
+
+
+@pytest.fixture
+def apps(tmp_path):
+    runtime = Runtime(Settings(data_dir=tmp_path / "data", min_free_bytes=0))
+    with (
+        TestClient(create_public(runtime), client=("127.0.0.1", 50000)) as public,
+        TestClient(create_admin(runtime), client=("127.0.0.1", 50001)) as admin,
+    ):
+        yield runtime, public, admin, bearer(runtime.store.admin_token_path.read_text().strip())
+
+
+def test_pairing_boundary_and_revocation(apps):
+    runtime, public, admin, auth = apps
+    assert public.get(PREFIX + "/health").status_code == 200
+    assert public.get(PREFIX + "/printers").status_code == 401
+    assert admin.post(ADMIN + "/pair-codes").status_code == 401
+    assert public.post(ADMIN + "/pair-codes", headers=auth).status_code == 404
+    with TestClient(create_admin(runtime), client=("192.168.1.7", 50001)) as remote_admin:
+        assert remote_admin.post(ADMIN + "/pair-codes", headers=auth).status_code == 403
+    device = pair_device(public, admin, auth)
+    assert public.get(PREFIX + "/printers", headers=bearer(device["token"])).status_code == 200
+    with sqlite3.connect(runtime.store.database) as database:
+        device_hash, = database.execute("SELECT token_hash FROM paired_devices").fetchone()
+        assert device_hash == hashlib.sha256(device["token"].encode()).hexdigest()
+    revoked = admin.post(ADMIN + f"/devices/{device['deviceId']}/revoke", headers=auth)
+    assert revoked.status_code == 200
+    assert public.get(PREFIX + "/printers", headers=bearer(device["token"])).status_code == 401
+
+
+def test_assets_and_print_ready_export(apps):
+    _, public, admin, auth = apps
+    owner = bearer(pair_device(public, admin, auth)["token"])
+    other = bearer(pair_device(public, admin, auth, "另一台设备")["token"])
+    source = (FIXTURES / "p0-print-a4.pdf").read_bytes()
+    uploaded = public.post(PREFIX + "/assets", headers=owner,
+                           files={"file": ("fixture.pdf", source, "application/pdf")})
+    assert uploaded.status_code == 201, uploaded.json()
+    asset = uploaded.json()["data"]
+    assert asset["pageCount"] == 6
+    assert asset["sha256"] == hashlib.sha256(source).hexdigest()
+    endpoint = PREFIX + f"/assets/{asset['assetId']}"
+    assert public.get(endpoint + "/download", headers=owner).content == source
+    assert public.get(endpoint + "/download", headers=other).status_code == 404
+    assert public.get(endpoint + "/pages/1", headers=owner).content.startswith(b"\x89PNG")
+    assert public.get(endpoint + "/pages/7", headers=owner).status_code == 404
+
+    created = public.post(PREFIX + "/print-previews", headers=owner, json={
+        "assetId": asset["assetId"], "spec": {"pageRange": "1-5", "nUp": 2, "copies": 2, "duplex": "long"},
+    })
+    assert created.status_code == 201, created.json()
+    preview = created.json()["data"]
+    assert (preview["outputSides"], preview["sheetsPerCopy"], preview["totalSheets"]) == (3, 2, 4)
+    ready = public.get(PREFIX + f"/assets/{preview['readyAssetId']}/download", headers=owner)
+    assert ready.status_code == 200
+    assert hashlib.sha256(ready.content).hexdigest() == preview["readySha256"]
+    print_attempt = public.post(PREFIX + "/print-jobs", headers={**owner, "Idempotency-Key": str(uuid4())},
+                                json={"previewId": preview["previewId"]})
+    assert print_attempt.json()["error"]["code"] == "PRINTER_REQUIRED"
+
+
+def test_verified_print_dispatch_idempotency_survives_preview_expiry(tmp_path):
+    adapter = MockPrinterAdapter()
+    profile = tmp_path / "mock-profile.json"
+    profile.write_text(json.dumps(mock_capability_profile(adapter)))
+    runtime = Runtime(Settings(data_dir=tmp_path / "data", profile=profile), print_adapter=adapter)
+    with (
+        TestClient(create_public(runtime), client=("127.0.0.1", 50000)) as public,
+        TestClient(create_admin(runtime), client=("127.0.0.1", 50001)) as admin,
+    ):
+        auth = bearer(runtime.store.admin_token_path.read_text().strip())
+        owner = bearer(pair_device(public, admin, auth)["token"])
+        result = public.get(PREFIX + "/printers", headers=owner)
+        printer, = result.json()["data"]["printers"]
+        original = (FIXTURES / "p0-print-a4.pdf").read_bytes()
+        asset = public.post(PREFIX + "/assets", headers=owner, files={"file": ("p0.pdf", original)})
+        body = {
+            "assetId": asset.json()["data"]["assetId"], "capVersion": "previous-version",
+            "spec": {"printerId": printer["id"], "pageRange": "1-3,5"},
+        }
+        assert public.post(PREFIX + "/print-previews", headers=owner, json=body).status_code == 409
+        body["capVersion"] = printer["capVersion"]
+        prepared = public.post(PREFIX + "/print-previews", headers=owner, json=body)
+        assert prepared.status_code == 201, prepared.json()
+        preview = prepared.json()["data"]
+        key_headers = {**owner, "Idempotency-Key": str(uuid4())}
+        payload = {"previewId": preview["previewId"]}
+        first = public.post(PREFIX + "/print-jobs", headers=key_headers, json=payload)
+        assert first.status_code == 202, first.json()
+        job_id = first.json()["data"]["jobId"]
+        with runtime.store.write() as db:
+            db.execute("UPDATE print_previews SET expires_at=0")
+        retried = public.post(PREFIX + "/print-jobs", headers=key_headers, json=payload)
+        assert retried.json()["data"]["jobId"] == job_id
+        conflict = public.post(PREFIX + "/print-jobs", headers=key_headers,
+                               json={**payload, "mediaConfirmed": True})
+        assert conflict.status_code == 409
+        for _ in range(60):
+            status = public.get(PREFIX + f"/print-jobs/{job_id}", headers=owner)
+            if status.json()["data"]["state"] == "Submitted":
+                break
+            time.sleep(0.05)
+        assert status.json()["data"]["state"] == "Submitted"
+        assert len(adapter.submissions) == 1
+        _, _, pdf, options = adapter.submissions[0]
+        assert hashlib.sha256(pdf).hexdigest() == preview["readySha256"]
+        assert options["print-scaling"] == "none"
+
+
+def test_sensitive_transport_magic_and_expiry(apps):
+    runtime, public, admin, auth = apps
+    owner = bearer(pair_device(public, admin, auth)["token"])
+    data = (FIXTURES / "p0-album.png").read_bytes()
+    files = {"file": ("fixture.png", data, "image/png")}
+    response = public.post(PREFIX + "/assets", headers={**owner, "X-PrintStudio-Sensitive": "true"}, files=files)
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "INSECURE_TRANSPORT"
+    once = {"X-PrintStudio-Allow-Cleartext": "once"}
+    uploaded = public.post(
+        PREFIX + "/assets", headers={**owner, **once, "X-PrintStudio-Sensitive": "true"}, files=files,
+    )
+    assert uploaded.status_code == 201, uploaded.json()
+    asset_id = uploaded.json()["data"]["assetId"]
+    url = PREFIX + f"/assets/{asset_id}/download"
+    assert public.get(url, headers=owner).status_code == 403
+    assert public.get(url, headers={**owner, **once}).content == data
+    assert public.get(url, headers=owner).status_code == 403
+    bad = public.post(PREFIX + "/assets", headers=owner, files={"file": ("fake.pdf", data, "application/pdf")})
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "UNSUPPORTED_FILE"
+    with runtime.store.write() as db:
+        db.execute("UPDATE assets SET expires_at = 0")
+    assert public.get(url, headers=owner).status_code == 410
+    runtime.store.cleanup()
+    assert public.get(url, headers=owner).status_code == 404
+
+
+def test_lan_boundary_and_request_size(tmp_path):
+    settings = Settings(data_dir=tmp_path, lan_host="192.168.10.2", lan_cidr="192.168.10.0/24",
+                        allow_http=True, max_file_bytes=1024)
+    runtime = Runtime(settings)
+    with TestClient(create_public(runtime), client=("192.168.11.7", 50000)) as public:
+        assert public.get(PREFIX + "/health", headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 403
+    with TestClient(create_public(runtime), client=("192.168.10.7", 50000)) as public:
+        assert public.get(PREFIX + "/health").status_code == 200
+        assert public.post(PREFIX + "/assets", headers={"Content-Length": str(2 * 1024 * 1024)}).status_code == 413
+    with pytest.raises(ValueError):
+        replace(settings, allow_http=False)
+    with pytest.raises(ValueError):
+        replace(settings, lan_host="0.0.0.0", lan_cidr="0.0.0.0/0")

@@ -1,0 +1,18 @@
+page {
+  min-height: 100%;
+  color: #202724;
+  background: #f7f8f5;
+  font-size: 30rpx;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+view,
+button,
+input,
+textarea {
+  box-sizing: border-box;
+}
+
+button::after {
+  border: 0;
+}

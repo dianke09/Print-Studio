@@ -1,0 +1,100 @@
+# Print Studio · 轻印
+
+轻印是一套面向家庭的打印工作站。微信小程序通过家庭局域网访问 Mac 上的 Hub，由 Hub 使用 macOS 的 AirPrint 队列处理打印。当前源码用于 **P0 可行性验证**，目标设备为 Apple Silicon Mac Studio 和中国版 Brother DCP‑T735DW。
+
+项目提供原生微信小程序、FastAPI Hub、文件上传及 PDF 预览/导出、AirPrint 探测和 macOS 部署脚本。实际投递需录入实机通过的能力组合。自动化验证见 [P0 构建验证记录](docs/p0-build-report.md)，真机验证按 [P0 验收指南](docs/p0-acceptance.md)执行。
+
+## 在 Mac 上安装
+
+1. 让 Brother 接入家庭网络。在 macOS「系统设置 → 打印机与扫描仪」添加设备，选用 **AirPrint**。打开一个自制 PDF，用系统预览先打印一张 A4 普通纸。
+2. 准备 Apple Silicon 原生工具链、Python 3.12 和 [uv](https://docs.astral.sh/uv/)。在解压后的项目目录执行以下命令。首次安装默认只监听 Mac 本机，安装不需要 sudo。
+3. 如需连接手机，以 Mac 的实际局域网 IPv4 和对应网段重新运行安装脚本。Mac 上的地址可从系统设置中的使用中网络接口查看。路由器可为 Mac 保留 DHCP 地址。
+
+```bash
+xcode-select --install # 已安装命令行工具时可跳过
+uv python install 3.12
+./deploy/install.sh
+```
+
+优先使用手机微信可验证的可信 TLS。Hub 绑定指定的私有 IPv4。扫码使用默认绑定 IP，证书的 SAN 需包含该 IP。若家庭 DNS 已将证书匹配的主机名解析到 Mac，可在小程序中手动输入该主机名。证书链须受手机与微信信任，证书和密钥均用 macOS 绝对路径。安装示例中的地址、网段和证书路径均需替换。
+
+```bash
+./deploy/install.sh --lan-host 192.168.1.10 --lan-cidr 192.168.1.0/24 \
+  --tls-cert /absolute/path/to/fullchain.pem --tls-key /absolute/path/to/key.pem
+```
+
+若 P0 暂时只能验证 HTTP，可在可信家庭网络手动开启。手机必须确认明文风险后才发起配对。HTTP 中的文件和凭证可能被同网段成员读取或篡改。标记为敏感的上传需要本次明确授权。用自制非敏感文件验收，避免为 Hub 开启路由器端口映射。
+
+```bash
+./deploy/install.sh --lan-host 192.168.1.10 --lan-cidr 192.168.1.0/24 --allow-http
+```
+
+## 安装微信体验版并配对
+
+1. 安装微信开发者工具，导入项目内的 `miniapp/` 目录，并将项目 AppID 改成自己的小程序 AppID。按账号后台配置对应类目、备案、体验成员及实际使用接口的隐私指引。至少覆盖选取聊天文件、相册、拍照和保存相册。保持网络域名及 HTTPS 校验开启，依据真实客户端对局域网的支持结果判断连接。
+2. 在开发者工具上传代码，到小程序后台选为体验版，用 iOS、Android 各自的体验成员账号打开。记录微信客户端及基础库版本。
+3. 在 Mac 终端执行下面的命令，生成 120 秒有效的配对码。小程序点「扫描配对二维码」，或在「手动配对」输入 Hub 地址与配对码，地址可查看 `ctl diagnostics` 的 `hub.baseUrl`。TLS 用 `https://`，明确开启的家庭网络 HTTP 用 `http://`。
+4. 在 Mac 查看待批准会话，核对设备再确认。确认后小程序自动领取设备凭证。配对截图和日志公开分享前需遮挡配对码、设备凭证及本地网络标识。
+
+```bash
+ctl="$HOME/Library/Application Support/PrintStudio/app/deploy/ctl"
+"$ctl" diagnostics
+"$ctl" pair-code
+"$ctl" pair-sessions
+"$ctl" pair-confirm SESSION_ID
+```
+
+5. 用「聊天文件」或「相册 / 拍照」选测试文件上传。下载 PDF 后打开检查，可将 `fixtures/p0-album.png` 存到手机相册，上传后下载并保存回相册。输入的 P0 文件格式为 PDF、JPEG、PNG、WebP，以手机 API 的实际限制为准。使用 [P0 验收指南](docs/p0-acceptance.md)记录每一步。
+6. 在「打印验证」查看打印机与能力，预览后可导出 PDF。需要真实出纸时，先执行 Mac 上的 AirPrint 探测和实物测量，再录入通过的组合。打印 4R 或手动进纸前核对装纸。
+
+## 本地开发
+
+在项目根目录执行下面的命令。默认公共 Hub 地址为 `http://127.0.0.1:8765`，管理服务为 `http://127.0.0.1:8766`。开发数据目录请选开发专用路径。局域网绑定、HTTP 或 TLS 选项请参阅 `python -m hub serve --help`。
+
+```bash
+uv sync --locked --group dev
+uv run --locked pytest
+uv run --locked python -m hub serve --data-dir ./work/p0-data
+```
+
+```bash
+cd miniapp
+npm ci
+npm run typecheck
+```
+
+更新 Hub 接口后可重新导出 [OpenAPI](docs/openapi.json)。
+
+```bash
+uv run --locked python -m hub openapi > docs/openapi.json
+```
+
+## 连接与打印排查
+
+| 现象 | 排查 |
+|---|---|
+| 手机连不上 Hub | 在 Mac 执行 `ctl status` 和 `ctl diagnostics`。检查 Mac 是否睡眠、LAN 监听地址有无变化、微信是否有本地网络权限。核对防火墙、VPN、访客网/AP 隔离和 VLAN。 |
+| TLS 校验失败 | 核对输入地址、证书名称、有效期和证书链。在同一手机验证信任状态，保持微信校验开启。若切换到 HTTP，需在两端重新明确授权。 |
+| 配对一直等待或配对码过期 | 执行 `ctl pair-sessions` 确认设备是否到达。若码已过期或被使用，生成新的短时码后重试。 |
+| 打印机未出现 | 在 macOS「打印机与扫描仪」检查 AirPrint 队列、网络和睡眠状态。执行 `ctl airprint-evidence --queue QUEUE` 获取脱敏线索。 |
+| 无可投递组合 | 导出 PDF 继续。结合实际队列与实物测量验证组合，按能力样例录入后刷新。 |
+| 队列结果未知 | 在 Mac 查看队列并人工检查纸张或任务状态。仅在确认后手工重新发起。 |
+| 装纸、相册权限报错 | 核对打印机纸型、介质和进纸方式。相册权限可在微信的小程序设置和系统设置中重新开启。 |
+
+## 管理、备份和卸载
+
+数据默认放在 `~/Library/Application Support/PrintStudio/data`，日志在 `~/Library/Logs/PrintStudio`。安装的 LaunchAgent 在用户登录后运行，Mac 睡眠、关机或注销时 Hub 可能不可达。
+
+```bash
+"$ctl" diagnostics
+"$ctl" devices
+"$ctl" revoke DEVICE_ID
+"$ctl" backup /absolute/path/PrintStudio-backup.zip
+"$ctl" stop
+"$ctl" start
+"$ctl" uninstall
+```
+
+备份会短时停止 Hub，并恢复之前的运行状态。需要切回仅本机访问时，从项目目录执行 `./deploy/install.sh --local-only`。备份中含本地私密资料和配置，应保存在可信位置。卸载保留用户数据与日志。
+
+Office、证件照及模型安装、拍照扫描、图片编辑等功能按 P0 准入后的里程碑推进。当前 P0 文件流程无需加载模型。设备扫描先走 macOS 系统扫描后导入的路径，远程触发须通过独立的 P0-S 验收，设备发现与能力查询可用 [本机扫描仪检测工具](native/scan-helper/README.md)。变更与限制见 [变更记录](docs/CHANGELOG.md)。

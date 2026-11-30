@@ -1,0 +1,10 @@
+{
+  NAME "Print Studio P0 printer capabilities"
+  OPERATION Get-Printer-Attributes
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR naturalLanguage attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR keyword requested-attributes media-supported,media-col-database,sides-supported,print-color-mode-supported,copies-supported,printer-resolution-supported,document-format-supported,printer-state,printer-state-reasons,print-scaling-supported,job-creation-attributes-supported,printer-make-and-model,printer-firmware-version
+  STATUS successful-ok
+}

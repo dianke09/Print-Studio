@@ -1,0 +1,19 @@
+{
+  "model": "DCP-T735DW",
+  "region": "CN",
+  "adapter": "macos-airprint",
+  "queueName": null,
+  "capVersion": "unverified",
+  "verifiedAt": null,
+  "rules": {
+    "denyMedia": ["A3"],
+    "duplexDefaultMedia": ["A4"],
+    "duplexDefaultMediaTypes": ["plain", "recycled"],
+    "denyDuplexMediaTypes": ["glossy", "photo", "envelope"],
+    "photoLTray": "manual",
+    "idPhotoBorderless": false
+  },
+  "verifiedCombinations": [],
+  "rawOptions": {},
+  "scanVerified": false
+}
