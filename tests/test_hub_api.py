@@ -1,5 +1,6 @@
 from dataclasses import replace
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import sqlite3
@@ -7,13 +8,14 @@ import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+import pikepdf
 import pytest
 
 from hub.main import create_admin, create_public
 from hub.printing import MockPrinterAdapter, mock_capability_profile
 from hub.runtime import Runtime
 from hub.settings import Settings
-from hub.store import Store
+from hub.store import Store, now
 
 PREFIX = "/api/v1"
 ADMIN = PREFIX + "/admin"
@@ -286,5 +288,101 @@ def test_conversion_migration_preserves_p0_database(tmp_path):
     store.initialize()
     assert store.hub_id == "a" * 32
     with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
-        assert db.execute("SELECT count(*) FROM conversion_tasks").fetchone()[0] == 0
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("SELECT count(*) FROM asset_tasks").fetchone()[0] == 0
+
+
+def test_photo_upgrade_preserves_completed_conversion(tmp_path):
+    runtime = Runtime(Settings(data_dir=tmp_path))
+    migrations = Path(__file__).resolve().parents[1] / "hub" / "migrations"
+    owner, source, result, task_id = (uuid4().hex for _ in range(4))
+    current = now()
+    with runtime.store.connection() as db:
+        for script in ("001.sql", "002.sql"):
+            db.executescript((migrations / script).read_text())
+        db.execute("INSERT INTO paired_devices VALUES (?, ?, ?, ?, ?, NULL)", (owner, "hash", "Phone", current, current))
+        db.executemany(
+            "INSERT INTO assets VALUES (?, ?, ?, 'sha', ?, ?, 100, ?, 0, ?, '[]', ?)",
+            [
+                (source, owner, None, "source.txt", "text/plain", "original", 0, current + 3600),
+                (result, owner, source, "source.pdf", "application/pdf", "canonical", 1, current + 3600),
+            ],
+        )
+        db.execute(
+            "INSERT INTO conversion_tasks VALUES (?, ?, ?, ?, 'Succeeded', 0, NULL)", (task_id, owner, source, result),
+        )
+    runtime.store.assets.mkdir()
+    for asset_id in (source, result):
+        runtime.store.path(asset_id).touch()
+    runtime.store.initialize()
+    assert runtime.conversions.get(owner, task_id) == {
+        "taskId": task_id, "state": "Succeeded", "cancelRequested": False,
+        "pdfAssetId": result, "pageCount": 1, "warnings": [],
+    }
+
+
+def test_photo_render_and_exact_size_sheet(apps):
+    runtime, public, admin, auth = apps
+    owner = bearer(pair_device(public, admin, auth)["token"])
+    other = bearer(pair_device(public, admin, auth, "另一台设备")["token"])
+    consent = {**owner, "X-PrintStudio-Allow-Cleartext": "once"}
+    response = public.get(PREFIX + "/photo/presets", headers=owner)
+    assert response.status_code == 200
+    catalog = response.json()["data"]
+    preset = next(item for item in catalog["presets"] if item["id"] == "1-inch")
+    assert (preset["pixelWidth"], preset["pixelHeight"]) == (295, 413)
+    sizes = {paper["id"]: paper["widthMm"] for paper in catalog["paperSizes"]}
+    assert sizes["4r-inch"] == 101.6 and sizes["4r-metric"] == 102
+
+    original = (FIXTURES / "p0-album.png").read_bytes()
+    source = public.post(
+        PREFIX + "/assets", headers=owner, files={"file": ("photo.png", original, "image/png")},
+    ).json()["data"]["assetId"]
+    body = {
+        "sourceAssetId": source,
+        "recipe": {
+            "recipeVersion": 1, "resizeMode": "fill", "background": "#FFFFFF",
+            "outputSpec": {"unit": "mm", "width": 25, "height": 35, "dpi": 300, "format": "png"},
+        },
+    }
+    assert public.post(PREFIX + "/photo/render", headers=owner, json=body).status_code == 403
+    response = public.post(PREFIX + "/photo/render", headers=consent, json=body)
+    assert response.status_code == 202, response.json()
+    task_id = response.json()["data"]["taskId"]
+    assert public.get(PREFIX + f"/tasks/{task_id}", headers=owner).status_code == 403
+    assert public.get(PREFIX + f"/tasks/{task_id}", headers=other).status_code == 404
+    task = wait_for_conversion(public, task_id, consent, "Succeeded", "Failed")
+    assert task["state"] == "Succeeded", task
+    image = task["result"]
+    assert (image["widthPx"], image["heightPx"], image["mime"]) == (295, 413, "image/png")
+    retry = public.post(PREFIX + "/photo/render", headers=consent, json=body)
+    assert retry.json()["data"]["taskId"] == task_id
+    download = PREFIX + f"/assets/{image['assetId']}/download"
+    assert public.get(download, headers=owner).status_code == 403
+    assert public.get(download, headers=consent).content.startswith(b"\x89PNG")
+    page = public.get(PREFIX + f"/assets/{image['assetId']}/pages/1", headers=consent)
+    assert page.status_code == 200 and page.content.startswith(b"\x89PNG")
+    with runtime.store.connection() as db:
+        canonical_id = db.execute(
+            "SELECT id FROM assets WHERE parent_id=? AND kind='canonical'", (image["assetId"],),
+        ).fetchone()[0]
+    with pikepdf.open(runtime.store.path(canonical_id)) as pdf:
+        assert tuple(float(value) for value in pdf.pages[0].mediabox)[2:] == pytest.approx(
+            (25 * 72 / 25.4, 35 * 72 / 25.4), abs=0.001,
+        )
+
+    layout = public.post(PREFIX + "/photo/layout", headers=consent, json={
+        "assetId": image["assetId"], "paper": "4r-inch", "photoWidthMm": 25, "photoHeightMm": 35,
+        "count": 4, "marginMm": [3, 3, 3, 3], "gapMm": 2, "orientation": "portrait",
+        "rotatePhotos": True, "cutMarks": True,
+    })
+    assert layout.status_code == 202, layout.json()
+    sheet = wait_for_conversion(public, layout.json()["data"]["taskId"], consent, "Succeeded", "Failed")
+    assert sheet["state"] == "Succeeded", sheet
+    result = sheet["result"]
+    assert (result["placedCount"], result["paperWidthMm"], result["paperHeightMm"]) == (4, 101.6, 152.4)
+    exported = public.get(PREFIX + f"/assets/{result['assetId']}/download", headers=consent)
+    assert exported.status_code == 200
+    with pikepdf.open(BytesIO(exported.content)) as pdf:
+        assert tuple(float(value) for value in pdf.pages[0].mediabox)[2:] == pytest.approx((288, 432))
+    assert public.get(PREFIX + f"/assets/{source}/download", headers=owner).content == original

@@ -18,6 +18,9 @@ from starlette.concurrency import run_in_threadpool
 from . import __version__
 from .documents.formats import SOURCE_MIMES
 from .errors import HubError
+from .photo.schemas import (
+    PhotoLayoutRequest, PhotoMattingRequest, PhotoPresetsResult, PhotoRenderRequest, PhotoTaskResult,
+)
 from .printing import PrintError
 from .runtime import Runtime
 from .schemas import (
@@ -337,18 +340,56 @@ def create_public(runtime: Runtime) -> FastAPI:
         forbid_cleartext(request, bool(asset["sensitive"]))
         return ok(request, runtime.conversions.submit(owner, body.assetId))
 
-    @app.get(API + "/tasks/{task_id}", response_model=Result[ConversionTaskResult],
+    @app.get(API + "/photo/presets", response_model=Result[PhotoPresetsResult],
+             response_model_exclude_none=True, responses=errors(401, 403))
+    def photo_presets(request: Request, _: Annotated[str, Depends(device)]):
+        """List reference photo presets, paper sizes, and local matting availability."""
+        return ok(request, runtime.photos.presets())
+
+    @app.post(API + "/photo/render", status_code=202, response_model=Result[PhotoTaskResult],
+              response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422, 429, 503))
+    def photo_render(request: Request, body: PhotoRenderRequest, owner: Annotated[str, Depends(device)]):
+        """Queue a non-destructive edit of the original photo."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.photos.submit(
+            owner, "render", body.sourceAssetId, body.recipe.model_dump(mode="json", exclude_none=True),
+            mask_id=body.maskAssetId,
+        ))
+
+    @app.post(API + "/photo/matting", status_code=202, response_model=Result[PhotoTaskResult],
+              response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422, 429, 503))
+    def photo_matting(request: Request, body: PhotoMattingRequest, owner: Annotated[str, Depends(device)]):
+        """Queue extraction of a local photo's foreground mask."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.photos.submit(owner, "matting", body.sourceAssetId, {}))
+
+    @app.post(API + "/photo/layout", status_code=202, response_model=Result[PhotoTaskResult],
+              response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422, 429, 503))
+    def photo_layout(request: Request, body: PhotoLayoutRequest, owner: Annotated[str, Depends(device)]):
+        """Queue a photo sheet PDF with specified physical dimensions."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.photos.submit(
+            owner, "layout", body.assetId, body.model_dump(mode="json", exclude={"assetId"}),
+        ))
+
+    @app.get(API + "/tasks/{task_id}", response_model=Result[PhotoTaskResult | ConversionTaskResult],
              response_model_exclude_none=True, responses=errors(401, 403, 404, 410, 422))
     def task(request: Request, task_id: Id, owner: Annotated[str, Depends(device)]):
-        """Fetch conversion progress or the resulting PDF asset."""
+        """Fetch document or photo processing progress and the resulting asset."""
+        if runtime.photos.owns_task(owner, task_id):
+            forbid_cleartext(request, True)
+            return ok(request, runtime.photos.get(owner, task_id))
         asset = runtime.conversions.source(owner, task_id)
         forbid_cleartext(request, bool(asset["sensitive"]))
         return ok(request, runtime.conversions.get(owner, task_id))
 
-    @app.post(API + "/tasks/{task_id}/cancel", response_model=Result[ConversionTaskResult],
+    @app.post(API + "/tasks/{task_id}/cancel", response_model=Result[PhotoTaskResult | ConversionTaskResult],
               response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422))
     def cancel_task(request: Request, task_id: Id, owner: Annotated[str, Depends(device)]):
-        """Request cancellation and return the current conversion state."""
+        """Request cancellation and return the current task state."""
+        if runtime.photos.owns_task(owner, task_id):
+            forbid_cleartext(request, True)
+            return ok(request, runtime.photos.cancel(owner, task_id))
         asset = runtime.conversions.source(owner, task_id)
         forbid_cleartext(request, bool(asset["sensitive"]))
         return ok(request, runtime.conversions.cancel(owner, task_id))

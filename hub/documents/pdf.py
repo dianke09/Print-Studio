@@ -207,7 +207,10 @@ def _srgb_image(source: Image.Image) -> Image.Image:
     return color
 
 
-def canonicalize_image(source: Path, destination: Path, *, max_pixels: int = 40_000_000) -> PdfInfo:
+def canonicalize_image(
+    source: Path, destination: Path, *, max_pixels: int = 40_000_000,
+    physical_size_mm: tuple[float, float] | None = None,
+) -> PdfInfo:
     if source.resolve() == destination.resolve():
         raise ValueError("Canonical PDF must have a distinct destination")
     try:
@@ -219,6 +222,8 @@ def canonicalize_image(source: Path, destination: Path, *, max_pixels: int = 40_
             dpi_x, dpi_y = _dpi(image)
             upright = ImageOps.exif_transpose(image)
             size = (upright.width * 72 / dpi_x, upright.height * 72 / dpi_y)
+            if physical_size_mm is not None:
+                size = tuple(dimension * 72 / 25.4 for dimension in physical_size_mm)
             if max(size) > _MAX_PAGE_UNITS:
                 raise DocumentError("IMAGE_PIXEL_LIMIT", "图片边长超出范围，请缩小尺寸后再试。")
             rgb = _srgb_image(upright)

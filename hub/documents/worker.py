@@ -76,6 +76,25 @@ def _process(request: dict) -> dict:
         return convert_document(
             source, destination, request["mime"], max_pages=max_pages,
         ).payload()
+    if action == "render_photo":
+        from ..photo.render import render_photo
+
+        max_pixels = request["maxPixels"]
+        mask = Path(request["maskSource"]) if "maskSource" in request else None
+        info = render_photo(source, destination, request["spec"], mask=mask, max_pixels=max_pixels)
+        canonicalize_image(
+            destination, Path(request["canonicalDestination"]), max_pixels=max_pixels,
+            physical_size_mm=(info["widthMm"], info["heightMm"]),
+        )
+        return {**info, "pageCount": 1}
+    if action == "layout_photo":
+        from ..photo.layout import layout_photo
+
+        return layout_photo(source, destination, request["spec"], max_pixels=request["maxPixels"])
+    if action == "matte_photo":
+        from ..photo.matting import matte_photo
+
+        return matte_photo(source, destination, max_pixels=request["maxPixels"])
     if action == "render_pdf_page":
         destination.write_bytes(render_pdf_page(source, request["page"], max_edge=request.get("maxEdge", 360)))
         return {}

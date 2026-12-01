@@ -16,7 +16,7 @@ from .errors import HubError
 
 UUID_HEX = re.compile(r"[0-9a-f]{32}")
 ASSET_LIFETIME = 24 * 60 * 60
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 CONVERSION_TEMP_PREFIX = "conversion-"
 
 
@@ -261,8 +261,8 @@ class Store:
                 db.execute(
                     """DELETE FROM assets WHERE kind=? AND expires_at<=?
                     AND NOT EXISTS (SELECT 1 FROM assets AS child WHERE child.parent_id=assets.id)
-                    AND NOT EXISTS (SELECT 1 FROM conversion_tasks
-                                    WHERE source_asset_id=assets.id AND state='Running')""",
+                    AND NOT EXISTS (SELECT 1 FROM asset_tasks
+                                    WHERE state='Running' AND (source_asset_id=assets.id OR mask_asset_id=assets.id))""",
                     (kind, current),
                 )
             # Runs under the same write lock as rename + insert.

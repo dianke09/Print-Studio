@@ -1,5 +1,5 @@
 {
-  "pages": ["pages/index/index"],
+  "pages": ["pages/index/index", "pages/photo/index"],
   "window": {
     "navigationBarTitleText": "轻印",
     "navigationBarBackgroundColor": "#F7F8F5",

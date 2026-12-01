@@ -61,6 +61,7 @@ class DocumentWorker:
                     "PAGE_OUT_OF_RANGE": 404, "PAGE_NOT_FOUND": 404,
                     "PDF_PAGE_LIMIT": 413, "IMAGE_PIXEL_LIMIT": 413,
                     "OFFICE_ARCHIVE_LIMIT": 413, "TEXT_FILE_LIMIT": 413, "CONVERTER_UNAVAILABLE": 503,
+                    "MATTING_UNAVAILABLE": 503,
                 }.get(code, 422)
                 raise HubError(status, code, error["message"])
             if returncode == 0 and isinstance(response["data"], dict):

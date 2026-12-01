@@ -9,10 +9,11 @@ import shutil
 from threading import Event, Lock, Thread
 import time
 
-from .conversions import CONVERTIBLE_MIMES, ConversionService
+from .asset_tasks import CONVERTIBLE_MIMES, AssetTaskService
 from .documents.conversion import conversion_available
 from .documents_bridge import DocumentWorker
 from .errors import HubError
+from .photo.service import PhotoService
 from .printing import PrintService
 from .settings import Settings
 from .store import Store
@@ -46,7 +47,8 @@ class Runtime:
         self.settings = settings
         self.store = Store(settings.data_dir)
         self.documents = DocumentWorker(self.store.temporary)
-        self.conversions = ConversionService(self.store, self.documents, settings, self.check_disk)
+        self.conversions = AssetTaskService(self.store, self.documents, settings, self.check_disk)
+        self.photos = PhotoService(self.conversions)
         self.print_adapter = print_adapter
         self.limiter = AttemptLimiter()
         self.stop = Event()

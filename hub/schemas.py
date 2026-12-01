@@ -112,6 +112,8 @@ class AssetResult(BaseModel):
 
 
 class ConversionTaskResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     taskId: Id
     state: Literal["Queued", "Running", "Succeeded", "Failed", "Cancelled"]
     cancelRequested: bool

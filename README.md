@@ -77,6 +77,29 @@ Office 支持 DOC/DOCX、XLS/XLSX 和 PPT/PPTX，需要 Linux 上通过启动检
 
 API 客户端先上传原件，再通过 `POST /api/v1/conversions` 提交原件 ID，通过 `GET /api/v1/tasks/{id}` 获取状态。成功后使用返回的 `pdfAssetId` 进行预览和打印。
 
+### 照片编辑与相纸拼版
+
+小程序首页选择「照片工作台」，从相册或相机选图。可以使用一寸、二寸等参考规格，或指定毫米、像素和 DPI。调整裁剪、方向、背景和颜色后，Hub 用原图生成 JPG 或 PNG。JPG 可指定文件大小上限，保留指定像素尺寸。照片及其派生文件使用敏感传输规则。
+
+拼版支持 A4、英制 4R（101.6 × 152.4 mm）、公制 4R（102 × 152 mm）和 5R。选择与相纸包装一致的规格，设置张数、边距和角标，然后下载 PDF。在系统打印面板选相同纸型与 100% 实际尺寸，用 [P0 验收指南](docs/p0-acceptance.md) 中的标尺核对实物尺寸。证件照参考规格请与申请机构的要求核对。
+
+如需自动抠图，准备具备使用许可的本地 MODNet 兼容 ONNX 模型，并从可信发布渠道核对 SHA-256。模型输入为 512 × 512 RGB，输出为对应的单通道透明度。开发环境以可选依赖运行 CPU 推理。
+
+```bash
+export PRINT_STUDIO_MATTING_MODEL=/absolute/path/to/model.onnx
+export PRINT_STUDIO_MATTING_SHA256='填入可信来源提供的 SHA-256'
+uv run --locked --extra matting python -m hub serve --data-dir ./data/p2-dev
+```
+
+自动抠图依赖本地模型配置。模型权重需单独准备，真实人像效果仍需在目标设备上验证。小程序中的手动裁剪、尺寸调整和透明 PNG 合成无需模型。
+
+在 Apple Silicon Mac 上，可将校验后的模型配置保存到 LaunchAgent。已有部署先通过 `ctl backup` 备份，再在项目根目录运行安装命令。重装会保留该配置。使用 `./deploy/install.sh --disable-matting` 可停用模型并保留模型文件。
+
+```bash
+./deploy/install.sh --matting-model "$PRINT_STUDIO_MATTING_MODEL" \
+  --matting-sha256 "$PRINT_STUDIO_MATTING_SHA256"
+```
+
 ## 连接与打印排查
 
 | 现象 | 排查 |
@@ -105,4 +128,4 @@ API 客户端先上传原件，再通过 `POST /api/v1/conversions` 提交原件
 
 备份会短时停止 Hub，并恢复之前的运行状态。需要切回仅本机访问时，从项目目录执行 `./deploy/install.sh --local-only`。备份中含本地私密资料和配置，应保存在可信位置。卸载保留用户数据与日志。
 
-证件照及模型安装、拍照扫描、图片编辑等功能按后续里程碑推进。文档打印流程无需加载模型。设备扫描先走 macOS 系统扫描后导入的路径，远程触发须通过独立的 P0-S 验收，设备发现与能力查询可用 [本机扫描仪检测工具](native/scan-helper/README.md)。变更与限制见 [变更记录](docs/CHANGELOG.md)。
+文档打印流程无需加载模型。拍照扫描按后续里程碑推进。设备扫描先走 macOS 系统扫描后导入的路径，远程触发须通过独立的 P0-S 验收，设备发现与能力查询可用 [本机扫描仪检测工具](native/scan-helper/README.md)。变更与限制见 [变更记录](docs/CHANGELOG.md)。

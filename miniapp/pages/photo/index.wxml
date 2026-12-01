@@ -1,0 +1,245 @@
+<view class="photo-workspace">
+  <view class="photo-header">
+    <text class="title">照片工作台</text>
+    <text class="caption">调整尺寸、导出成片，也可生成按实际尺寸打印的相纸 PDF。</text>
+  </view>
+
+  <view wx:if="{{connected && !presetsLoaded}}" class="panel">
+    <text class="helper">{{loadingPresets ? '正在读取 Mac 上的照片规格。' : '无法读取 Mac 上的照片规格。'}}</text>
+    <button wx:if="{{!loadingPresets}}" class="button secondary" bindtap="loadPresets">重试连接</button>
+  </view>
+
+  <block wx:if="{{presetsLoaded}}">
+    <view class="panel source-panel">
+      <view class="section-heading">
+        <text class="section-title">原图</text>
+        <text wx:if="{{localPhotoName}}" class="photo-name">{{localPhotoName}}</text>
+      </view>
+      <view wx:if="{{localPhotoPath}}" class="photo-stage">
+        <view class="crop-canvas" style="width: {{canvasWidth}}rpx;">
+          <image class="source-image" src="{{localPhotoPath}}" mode="widthFix" aria-label="原图裁剪预览" />
+          <view wx:if="{{showCrop}}" class="crop-guide" style="left: {{crop[0]}}%; top: {{crop[1]}}%; right: {{100 - crop[2]}}%; bottom: {{100 - crop[3]}}%;" aria-hidden="true">
+            <view class="crop-vertical"></view><view class="crop-horizontal"></view>
+          </view>
+        </view>
+      </view>
+      <text wx:else class="helper">选择 JPG、PNG 或 WebP。工作台中的原图和输出均作为敏感文件处理。</text>
+      <view class="actions">
+        <button class="button secondary grow" bindtap="choosePhoto" disabled="{{busy}}">相册或拍照</button>
+        <button class="button secondary grow" bindtap="chooseChatPhoto" disabled="{{busy}}">聊天图片</button>
+      </view>
+
+      <block wx:if="{{localPhotoPath}}">
+        <view class="actions">
+          <button class="button secondary grow" bindtap="toggleCrop">{{showCrop ? '收起裁剪' : '裁剪'}}</button>
+          <button class="button secondary grow" bindtap="rotatePhoto" disabled="{{busy}}">顺时针旋转 90°</button>
+        </view>
+        <view wx:if="{{showCrop}}" class="inset">
+          <view class="section-heading">
+            <text class="field-label">裁剪范围</text>
+            <button class="text-button" bindtap="resetCrop" disabled="{{busy}}">恢复全图</button>
+          </view>
+          <text class="helper">边界位置以原图宽高的百分比表示。</text>
+          <text class="field-label">左界 {{crop[0]}}%</text>
+          <slider value="{{crop[0]}}" min="{{0}}" max="{{crop[2] - 1}}" data-edge="0" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="裁剪左边界" />
+          <text class="field-label">右界 {{crop[2]}}%</text>
+          <slider value="{{crop[2]}}" min="{{crop[0] + 1}}" max="{{100}}" data-edge="2" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="裁剪右边界" />
+          <text class="field-label">上界 {{crop[1]}}%</text>
+          <slider value="{{crop[1]}}" min="{{0}}" max="{{crop[3] - 1}}" data-edge="1" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="裁剪上边界" />
+          <text class="field-label">下界 {{crop[3]}}%</text>
+          <slider value="{{crop[3]}}" min="{{crop[1] + 1}}" max="{{100}}" data-edge="3" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="裁剪下边界" />
+        </view>
+        <view class="form-grid">
+          <label class="field">
+            <text class="field-label">顺时针角度</text>
+            <input class="input" type="digit" aria-label="顺时针旋转角度" value="{{rotation}}" bindinput="editRotation" disabled="{{busy}}" />
+          </label>
+          <label class="field switch-field">
+            <text class="field-label">水平镜像</text>
+            <switch color="#376653" checked="{{flip}}" bindchange="toggleFlip" disabled="{{busy}}" aria-label="水平镜像" />
+          </label>
+        </view>
+      </block>
+    </view>
+
+    <block wx:if="{{localPhotoPath}}">
+      <view class="panel">
+        <view class="section-heading"><text class="section-title">编辑与输出</text></view>
+        <label class="field">
+          <text class="field-label">尺寸规格</text>
+          <picker range="{{presetLabels}}" value="{{presetIndex}}" bindchange="choosePreset" disabled="{{busy}}" aria-label="照片尺寸规格">
+            <view class="input picker">{{presetLabels[presetIndex]}}</view>
+          </picker>
+        </label>
+        <text class="helper">证件照模板仅供参考，请以申请机构要求为准。</text>
+        <view class="form-grid">
+          <label class="field">
+            <text class="field-label">宽度</text>
+            <input class="input" data-field="width" type="digit" value="{{output.width}}" bindinput="editOutput" disabled="{{busy}}" aria-label="输出宽度" />
+          </label>
+          <label class="field">
+            <text class="field-label">高度</text>
+            <input class="input" data-field="height" type="digit" value="{{output.height}}" bindinput="editOutput" disabled="{{busy}}" aria-label="输出高度" />
+          </label>
+          <label class="field">
+            <text class="field-label">单位</text>
+            <picker range="{{unitLabels}}" value="{{unitIndex}}" bindchange="chooseUnit" disabled="{{busy}}" aria-label="尺寸单位">
+              <view class="input picker">{{unitLabels[unitIndex]}}</view>
+            </picker>
+          </label>
+          <label class="field">
+            <text class="field-label">DPI</text>
+            <input class="input" data-field="dpi" type="number" value="{{output.dpi}}" bindinput="editOutput" disabled="{{busy}}" aria-label="输出 DPI" />
+          </label>
+          <label class="field">
+            <text class="field-label">适配方式</text>
+            <picker range="{{resizeLabels}}" value="{{resizeIndex}}" bindchange="chooseResizeMode" disabled="{{busy}}" aria-label="适配方式">
+              <view class="input picker">{{resizeLabels[resizeIndex]}}</view>
+            </picker>
+          </label>
+          <label class="field">
+            <text class="field-label">输出格式</text>
+            <picker range="{{formatLabels}}" value="{{formatIndex}}" bindchange="chooseFormat" disabled="{{busy}}" aria-label="输出格式">
+              <view class="input picker">{{formatLabels[formatIndex]}}</view>
+            </picker>
+          </label>
+        </view>
+        <text wx:if="{{outputEstimate}}" class="helper estimate">{{outputEstimate}}</text>
+        <label wx:if="{{formatIndex === 0}}" class="field">
+          <text class="field-label">JPG 文件大小上限（KB，可留空）</text>
+          <input class="input" data-field="maxKB" type="number" value="{{output.maxKB}}" bindinput="editOutput" disabled="{{busy}}" aria-label="JPG 文件大小上限" />
+        </label>
+        <label class="field">
+          <text class="field-label">底色</text>
+          <picker range="{{backgrounds}}" range-key="label" value="{{backgroundIndex}}" bindchange="chooseBackground" disabled="{{busy}}" aria-label="照片底色">
+            <view class="input picker">{{backgrounds[backgroundIndex].label}}</view>
+          </picker>
+        </label>
+        <label wx:if="{{backgroundIndex === backgrounds.length - 1}}" class="field">
+          <text class="field-label">自定义底色</text>
+          <input class="input" value="{{customBackground}}" maxlength="7" placeholder="#RRGGBB" bindinput="editBackground" disabled="{{busy}}" aria-label="自定义底色" />
+        </label>
+        <view wx:if="{{mattingAvailable}}" class="actions">
+          <button class="button secondary grow" bindtap="generateMask" disabled="{{busy}}">{{maskAssetId ? '重新提取人像' : '提取人像蒙版'}}</button>
+          <label wx:if="{{maskAssetId}}" class="switch-inline">
+            <text class="field-label">使用人像蒙版</text>
+            <switch color="#376653" checked="{{useMask}}" bindchange="toggleMask" disabled="{{busy}}" aria-label="使用人像蒙版" />
+          </label>
+        </view>
+        <text wx:else class="helper estimate">Mac 未启用人像模型，底色仅应用于透明或留边区域。</text>
+        <text wx:if="{{maskWarnings}}" class="notice">{{maskWarnings}}</text>
+
+        <view class="actions">
+          <button class="button secondary grow" bindtap="toggleAdjustments">{{showAdjustments ? '收起图像微调' : '图像微调'}}</button>
+        </view>
+        <view wx:if="{{showAdjustments}}" class="inset">
+          <view class="section-heading">
+            <text class="field-label">图像微调</text>
+            <button class="text-button" bindtap="resetAdjustments" disabled="{{busy}}">还原</button>
+          </view>
+          <view wx:for="{{adjustmentNames}}" wx:key="field">
+            <text class="field-label">{{item.label}} {{adjustment[item.field]}}%</text>
+            <slider value="{{adjustment[item.field]}}" min="{{0}}" max="{{200}}" step="{{2}}" data-field="{{item.field}}" bindchange="editAdjustment" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="{{item.label}}" />
+          </view>
+        </view>
+        <button class="button primary full" bindtap="renderPhoto" disabled="{{busy}}">生成照片</button>
+      </view>
+
+      <view wx:if="{{renderResult}}" class="panel">
+        <view class="section-heading"><text class="section-title">成片</text></view>
+        <text class="helper">{{renderInfo}}</text>
+        <text wx:if="{{renderNeedsUpdate}}" class="notice">编辑设置已更新。重新生成后可使用新设置排版。</text>
+        <text wx:if="{{renderWarnings}}" class="notice">{{renderWarnings}}</text>
+        <image wx:if="{{renderPreview}}" class="result-image" src="{{renderPreview}}" mode="aspectFit" bindtap="zoomRendered" aria-label="放大成片" />
+        <view class="actions">
+          <button class="button secondary grow" bindtap="previewRendered" disabled="{{busy}}">预览成片</button>
+          <button class="button secondary grow" bindtap="saveRendered" disabled="{{busy}}">保存到相册</button>
+        </view>
+      </view>
+
+      <view wx:if="{{renderResult && paperSizes.length}}" class="panel">
+        <view class="section-heading"><text class="section-title">相纸排版</text></view>
+        <text class="helper">选择与实际相纸包装尺寸一致的纸型。</text>
+        <label class="field">
+          <text class="field-label">纸型</text>
+          <picker range="{{paperLabels}}" value="{{paperIndex}}" bindchange="choosePaper" disabled="{{busy}}" aria-label="相纸纸型">
+            <view class="input picker">{{paperLabels[paperIndex]}}</view>
+          </picker>
+        </label>
+        <view class="form-grid">
+          <label class="field">
+            <text class="field-label">单张宽度（mm）</text>
+            <input class="input" type="digit" data-field="width" value="{{layout.width}}" bindinput="editLayout" disabled="{{busy}}" aria-label="单张宽度毫米" />
+          </label>
+          <label class="field">
+            <text class="field-label">单张高度（mm）</text>
+            <input class="input" type="digit" data-field="height" value="{{layout.height}}" bindinput="editLayout" disabled="{{busy}}" aria-label="单张高度毫米" />
+          </label>
+          <label class="field">
+            <text class="field-label">张数</text>
+            <input class="input" type="number" data-field="count" value="{{layout.count}}" bindinput="editLayout" disabled="{{busy}}" aria-label="照片张数" />
+          </label>
+          <label class="field">
+            <text class="field-label">相纸方向</text>
+            <picker range="{{orientationLabels}}" value="{{orientationIndex}}" bindchange="chooseOrientation" disabled="{{busy}}" aria-label="相纸方向">
+              <view class="input picker">{{orientationLabels[orientationIndex]}}</view>
+            </picker>
+          </label>
+          <label class="field">
+            <text class="field-label">上边距（mm）</text>
+            <input class="input" type="digit" data-field="top" value="{{layout.top}}" bindinput="editLayout" disabled="{{busy}}" aria-label="上边距毫米" />
+          </label>
+          <label class="field">
+            <text class="field-label">右边距（mm）</text>
+            <input class="input" type="digit" data-field="right" value="{{layout.right}}" bindinput="editLayout" disabled="{{busy}}" aria-label="右边距毫米" />
+          </label>
+          <label class="field">
+            <text class="field-label">下边距（mm）</text>
+            <input class="input" type="digit" data-field="bottom" value="{{layout.bottom}}" bindinput="editLayout" disabled="{{busy}}" aria-label="下边距毫米" />
+          </label>
+          <label class="field">
+            <text class="field-label">左边距（mm）</text>
+            <input class="input" type="digit" data-field="left" value="{{layout.left}}" bindinput="editLayout" disabled="{{busy}}" aria-label="左边距毫米" />
+          </label>
+          <label class="field">
+            <text class="field-label">照片间距（mm）</text>
+            <input class="input" type="digit" data-field="gap" value="{{layout.gap}}" bindinput="editLayout" disabled="{{busy}}" aria-label="照片间距毫米" />
+          </label>
+        </view>
+        <view class="form-grid">
+          <label class="field switch-field">
+            <text class="field-label">允许旋转照片</text>
+            <switch color="#376653" checked="{{rotatePhotos}}" bindchange="togglePhotoRotation" disabled="{{busy}}" aria-label="允许旋转照片" />
+          </label>
+          <label class="field switch-field">
+            <text class="field-label">显示裁切线</text>
+            <switch color="#376653" checked="{{cutMarks}}" bindchange="toggleCutMarks" disabled="{{busy}}" aria-label="显示裁切线" />
+          </label>
+        </view>
+        <button class="button primary full" bindtap="makeLayout" disabled="{{busy || renderNeedsUpdate}}">生成相纸 PDF</button>
+        <view wx:if="{{layoutResult}}" class="layout-result">
+          <text class="field-label">{{layoutInfo}}</text>
+          <text wx:if="{{layoutWarnings}}" class="notice">{{layoutWarnings}}</text>
+          <text class="helper">通过预览菜单把 PDF 分享到 Mac，用对应纸型和实际大小（100%）打印。</text>
+          <image wx:if="{{layoutPreview}}" class="result-image sheet-image" src="{{layoutPreview}}" mode="aspectFit" bindtap="zoomLayout" aria-label="放大排版预览" />
+          <view class="actions">
+            <button class="button secondary grow" bindtap="previewLayout" disabled="{{busy}}">预览排版</button>
+            <button class="button secondary grow" bindtap="openLayout" disabled="{{busy}}">打开 PDF</button>
+          </view>
+        </view>
+      </view>
+    </block>
+  </block>
+
+  <view wx:if="{{taskLabel || status || busy}}" class="activity" aria-live="polite">
+    <view class="activity-copy">
+      <text wx:if="{{taskLabel}}" class="activity-line">{{taskLabel}}</text>
+      <text wx:if="{{status}}" class="activity-line">{{status}}</text>
+      <text wx:if="{{busy && !taskLabel && !status}}" class="activity-line">正在处理…</text>
+      <progress wx:if="{{uploadProgress >= 0}}" percent="{{uploadProgress}}" activeColor="#7EC5A4" backgroundColor="#4B695C" stroke-width="5" show-info />
+    </view>
+    <button wx:if="{{uploadProgress >= 0}}" class="activity-button" bindtap="abortUpload">取消上传</button>
+    <button wx:elif="{{taskCanCancel}}" class="activity-button" bindtap="cancelTask" disabled="{{taskCancelBusy}}">取消任务</button>
+    <button wx:elif="{{status && !busy}}" class="activity-button" bindtap="dismissStatus">关闭</button>
+  </view>
+</view>

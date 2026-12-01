@@ -531,10 +531,396 @@
         ]
       }
     },
+    "/api/v1/photo/presets": {
+      "get": {
+        "summary": "Photo Presets",
+        "description": "List reference photo presets, paper sizes, and local matting availability.",
+        "operationId": "photo_presets_api_v1_photo_presets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result_PhotoPresetsResult_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/photo/render": {
+      "post": {
+        "summary": "Photo Render",
+        "description": "Queue a non-destructive edit of the original photo.",
+        "operationId": "photo_render_api_v1_photo_render_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoRenderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result_PhotoTaskResult_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/photo/matting": {
+      "post": {
+        "summary": "Photo Matting",
+        "description": "Queue extraction of a local photo's foreground mask.",
+        "operationId": "photo_matting_api_v1_photo_matting_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoMattingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result_PhotoTaskResult_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/photo/layout": {
+      "post": {
+        "summary": "Photo Layout",
+        "description": "Queue a photo sheet PDF with specified physical dimensions.",
+        "operationId": "photo_layout_api_v1_photo_layout_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoLayoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result_PhotoTaskResult_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/tasks/{task_id}": {
       "get": {
         "summary": "Task",
-        "description": "Fetch conversion progress or the resulting PDF asset.",
+        "description": "Fetch document or photo processing progress and the resulting asset.",
         "operationId": "task_api_v1_tasks__task_id__get",
         "security": [
           {
@@ -559,7 +945,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Result_ConversionTaskResult_"
+                  "$ref": "#/components/schemas/Result_Union_PhotoTaskResult__ConversionTaskResult__"
                 }
               }
             }
@@ -620,7 +1006,7 @@
     "/api/v1/tasks/{task_id}/cancel": {
       "post": {
         "summary": "Cancel Task",
-        "description": "Request cancellation and return the current conversion state.",
+        "description": "Request cancellation and return the current task state.",
         "operationId": "cancel_task_api_v1_tasks__task_id__cancel_post",
         "security": [
           {
@@ -645,7 +1031,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Result_ConversionTaskResult_"
+                  "$ref": "#/components/schemas/Result_Union_PhotoTaskResult__ConversionTaskResult__"
                 }
               }
             }
@@ -1570,6 +1956,7 @@
             ]
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "taskId",
@@ -1711,6 +2098,856 @@
           "expiresAt"
         ],
         "title": "PairResult"
+      },
+      "PhotoAdjustments": {
+        "properties": {
+          "brightness": {
+            "type": "number",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Brightness",
+            "default": 1.0
+          },
+          "contrast": {
+            "type": "number",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Contrast",
+            "default": 1.0
+          },
+          "saturation": {
+            "type": "number",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Saturation",
+            "default": 1.0
+          },
+          "sharpness": {
+            "type": "number",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Sharpness",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PhotoAdjustments"
+      },
+      "PhotoLayoutRequest": {
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Assetid"
+          },
+          "paper": {
+            "type": "string",
+            "enum": [
+              "a4",
+              "4r-inch",
+              "4r-metric",
+              "5r"
+            ],
+            "title": "Paper"
+          },
+          "photoWidthMm": {
+            "type": "number",
+            "maximum": 400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Photowidthmm"
+          },
+          "photoHeightMm": {
+            "type": "number",
+            "maximum": 400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Photoheightmm"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Count"
+          },
+          "marginMm": {
+            "prefixItems": [
+              {
+                "type": "number",
+                "maximum": 297.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "number",
+                "maximum": 297.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "number",
+                "maximum": 297.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "number",
+                "maximum": 297.0,
+                "minimum": 0.0
+              }
+            ],
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Marginmm",
+            "description": "Top, right, bottom, and left margins in millimeters.",
+            "default": [
+              3.0,
+              3.0,
+              3.0,
+              3.0
+            ]
+          },
+          "gapMm": {
+            "type": "number",
+            "maximum": 297.0,
+            "minimum": 0.0,
+            "title": "Gapmm",
+            "default": 2.0
+          },
+          "orientation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "portrait",
+              "landscape"
+            ],
+            "title": "Orientation",
+            "default": "auto"
+          },
+          "rotatePhotos": {
+            "type": "boolean",
+            "title": "Rotatephotos",
+            "default": true
+          },
+          "cutMarks": {
+            "type": "boolean",
+            "title": "Cutmarks",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "assetId",
+          "paper",
+          "photoWidthMm",
+          "photoHeightMm",
+          "count"
+        ],
+        "title": "PhotoLayoutRequest"
+      },
+      "PhotoMattingRequest": {
+        "properties": {
+          "sourceAssetId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Sourceassetid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sourceAssetId"
+        ],
+        "title": "PhotoMattingRequest"
+      },
+      "PhotoOutputResult": {
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Assetid"
+          },
+          "mime": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "application/pdf"
+            ],
+            "title": "Mime"
+          },
+          "bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Bytes"
+          },
+          "widthPx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Widthpx"
+          },
+          "heightPx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heightpx"
+          },
+          "widthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Widthmm"
+          },
+          "heightMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heightmm"
+          },
+          "dpi": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dpi"
+          },
+          "pageCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pagecount"
+          },
+          "placedCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placedcount"
+          },
+          "paperWidthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paperwidthmm"
+          },
+          "paperHeightMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paperheightmm"
+          },
+          "effectiveDpi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effectivedpi"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
+          "orientation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orientation"
+          },
+          "rotatedPhotos": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotatedphotos"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "cutMarks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cutmarks"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assetId",
+          "mime",
+          "bytes",
+          "warnings"
+        ],
+        "title": "PhotoOutputResult"
+      },
+      "PhotoPaperSize": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "a4",
+              "4r-inch",
+              "4r-metric",
+              "5r"
+            ],
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "widthMm": {
+            "type": "number",
+            "title": "Widthmm"
+          },
+          "heightMm": {
+            "type": "number",
+            "title": "Heightmm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "widthMm",
+          "heightMm"
+        ],
+        "title": "PhotoPaperSize"
+      },
+      "PhotoPhysicalOutputSpec": {
+        "properties": {
+          "dpi": {
+            "type": "integer",
+            "maximum": 1200.0,
+            "minimum": 36.0,
+            "title": "Dpi"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png"
+            ],
+            "title": "Format"
+          },
+          "maxKB": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 51200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxkb"
+          },
+          "unit": {
+            "type": "string",
+            "const": "mm",
+            "title": "Unit"
+          },
+          "width": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "number",
+            "maximum": 1000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Height"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dpi",
+          "format",
+          "unit",
+          "width",
+          "height"
+        ],
+        "title": "PhotoPhysicalOutputSpec"
+      },
+      "PhotoPixelOutputSpec": {
+        "properties": {
+          "dpi": {
+            "type": "integer",
+            "maximum": 1200.0,
+            "minimum": 36.0,
+            "title": "Dpi"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png"
+            ],
+            "title": "Format"
+          },
+          "maxKB": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 51200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxkb"
+          },
+          "unit": {
+            "type": "string",
+            "const": "px",
+            "title": "Unit"
+          },
+          "width": {
+            "type": "integer",
+            "maximum": 16000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "maximum": 16000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Height"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dpi",
+          "format",
+          "unit",
+          "width",
+          "height"
+        ],
+        "title": "PhotoPixelOutputSpec"
+      },
+      "PhotoPreset": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "widthMm": {
+            "type": "number",
+            "title": "Widthmm"
+          },
+          "heightMm": {
+            "type": "number",
+            "title": "Heightmm"
+          },
+          "dpi": {
+            "type": "integer",
+            "title": "Dpi"
+          },
+          "pixelWidth": {
+            "type": "integer",
+            "title": "Pixelwidth"
+          },
+          "pixelHeight": {
+            "type": "integer",
+            "title": "Pixelheight"
+          },
+          "background": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
+          "formats": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "jpeg",
+                    "png"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formats"
+          },
+          "referenceOnly": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referenceonly"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "label",
+          "widthMm",
+          "heightMm",
+          "dpi",
+          "pixelWidth",
+          "pixelHeight"
+        ],
+        "title": "PhotoPreset"
+      },
+      "PhotoPresetsResult": {
+        "properties": {
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoPreset"
+            },
+            "type": "array",
+            "title": "Presets"
+          },
+          "paperSizes": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoPaperSize"
+            },
+            "type": "array",
+            "title": "Papersizes"
+          },
+          "mattingAvailable": {
+            "type": "boolean",
+            "title": "Mattingavailable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "presets",
+          "paperSizes",
+          "mattingAvailable"
+        ],
+        "title": "PhotoPresetsResult"
+      },
+      "PhotoRecipe": {
+        "properties": {
+          "recipeVersion": {
+            "type": "integer",
+            "const": 1,
+            "title": "Recipeversion"
+          },
+          "cropNormalized": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "exclusiveMaximum": 1.0,
+                    "minimum": 0.0
+                  },
+                  {
+                    "type": "number",
+                    "exclusiveMaximum": 1.0,
+                    "minimum": 0.0
+                  },
+                  {
+                    "type": "number",
+                    "maximum": 1.0,
+                    "exclusiveMinimum": 0.0
+                  },
+                  {
+                    "type": "number",
+                    "maximum": 1.0,
+                    "exclusiveMinimum": 0.0
+                  }
+                ],
+                "type": "array",
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cropnormalized",
+            "description": "Normalized x, y, width, and height in the original photo before rotation."
+          },
+          "rotation": {
+            "type": "number",
+            "maximum": 360.0,
+            "minimum": -360.0,
+            "title": "Rotation",
+            "default": 0.0
+          },
+          "flip": {
+            "type": "boolean",
+            "title": "Flip",
+            "default": false
+          },
+          "resizeMode": {
+            "type": "string",
+            "enum": [
+              "fit",
+              "fill",
+              "stretch"
+            ],
+            "title": "Resizemode",
+            "default": "fit"
+          },
+          "background": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
+          "adjustments": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhotoAdjustments"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputSpec": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PhotoPhysicalOutputSpec"
+              },
+              {
+                "$ref": "#/components/schemas/PhotoPixelOutputSpec"
+              }
+            ],
+            "title": "Outputspec",
+            "discriminator": {
+              "propertyName": "unit",
+              "mapping": {
+                "mm": "#/components/schemas/PhotoPhysicalOutputSpec",
+                "px": "#/components/schemas/PhotoPixelOutputSpec"
+              }
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "recipeVersion",
+          "outputSpec"
+        ],
+        "title": "PhotoRecipe"
+      },
+      "PhotoRenderRequest": {
+        "properties": {
+          "sourceAssetId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Sourceassetid"
+          },
+          "maskAssetId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maskassetid"
+          },
+          "recipe": {
+            "$ref": "#/components/schemas/PhotoRecipe"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sourceAssetId",
+          "recipe"
+        ],
+        "title": "PhotoRenderRequest"
+      },
+      "PhotoTaskResult": {
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Taskid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "Queued",
+              "Running",
+              "Succeeded",
+              "Failed",
+              "Cancelled"
+            ],
+            "title": "State"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "render",
+              "layout",
+              "matting"
+            ],
+            "title": "Operation"
+          },
+          "cancelRequested": {
+            "type": "boolean",
+            "title": "Cancelrequested"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhotoOutputResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "taskId",
+          "state",
+          "operation",
+          "cancelRequested"
+        ],
+        "title": "PhotoTaskResult"
       },
       "PreviewRequest": {
         "properties": {
@@ -2192,6 +3429,42 @@
         ],
         "title": "Result[PairResult]"
       },
+      "Result_PhotoPresetsResult_": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Requestid"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PhotoPresetsResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "title": "Result[PhotoPresetsResult]"
+      },
+      "Result_PhotoTaskResult_": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Requestid"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PhotoTaskResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "title": "Result[PhotoTaskResult]"
+      },
       "Result_PreviewResult_": {
         "properties": {
           "requestId": {
@@ -2227,6 +3500,32 @@
           "data"
         ],
         "title": "Result[PrintJobResult]"
+      },
+      "Result_Union_PhotoTaskResult__ConversionTaskResult__": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Requestid"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhotoTaskResult"
+              },
+              {
+                "$ref": "#/components/schemas/ConversionTaskResult"
+              }
+            ],
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "title": "Result[Union[PhotoTaskResult, ConversionTaskResult]]"
       },
       "Result_dict_": {
         "properties": {

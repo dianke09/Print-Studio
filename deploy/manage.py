@@ -3,10 +3,12 @@
 import argparse
 import contextlib
 import fcntl
+from hashlib import sha256
 import json
 import os
 import platform
 import plistlib
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -39,6 +41,10 @@ DOMAIN = f"gui/{os.getuid()}"
 SERVICE = f"{DOMAIN}/{LABEL}"
 DEFAULT_PORT = 8765
 DEFAULT_ADMIN_PORT = 8766
+DEFAULT_LAUNCH_ENVIRONMENT = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "PYTHONUNBUFFERED": "1"}
+MATTING_MODEL_ENV = "PRINT_STUDIO_MATTING_MODEL"
+MATTING_SHA256_ENV = "PRINT_STUDIO_MATTING_SHA256"
+MAX_MATTING_MODEL_BYTES = 64 * 1024 * 1024
 
 
 class ControlError(Exception):
@@ -112,6 +118,64 @@ def _settings(args: argparse.Namespace) -> list[str]:
     return settings
 
 
+def _verified_model(path: Path, digest: str) -> tuple[str, str]:
+    digest = digest.lower()
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ControlError("抠图模型的 SHA-256 须为 64 位十六进制数值。")
+    try:
+        path = path.expanduser()
+        if not path.is_absolute():
+            raise ControlError("请指定抠图模型的绝对路径。")
+        path = path.resolve(strict=True)
+        if path.suffix.lower() != ".onnx" or not path.is_file():
+            raise ControlError("抠图模型须为可访问的本地 .onnx 文件。")
+        with path.open("rb") as model:
+            checksum = sha256()
+            size = 0
+            while block := model.read(1024 * 1024):
+                size += len(block)
+                if size > MAX_MATTING_MODEL_BYTES:
+                    raise ControlError("抠图模型大小须在 1 字节到 64 MiB 之间。")
+                checksum.update(block)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ControlError("无法读取本地抠图模型，请检查路径和文件权限。") from exc
+    if size == 0:
+        raise ControlError("抠图模型大小须在 1 字节到 64 MiB 之间。")
+    if checksum.hexdigest() != digest:
+        raise ControlError("抠图模型的 SHA-256 校验失败，请检查文件和预期校验值。")
+    return str(path), digest
+
+
+def _launch_environment(args: argparse.Namespace, previous: dict) -> dict[str, str]:
+    inherited = previous.get("EnvironmentVariables", {})
+    if not isinstance(inherited, dict) or not all(
+        isinstance(name, str) and isinstance(value, str) for name, value in inherited.items()
+    ):
+        raise ControlError("现有 LaunchAgent 的环境变量配置无效。")
+    environment = {**DEFAULT_LAUNCH_ENVIRONMENT, **inherited}
+    explicit_model = args.matting_model is not None
+    explicit_digest = args.matting_sha256 is not None
+    if args.disable_matting:
+        if explicit_model or explicit_digest:
+            raise ControlError("--disable-matting 不能与抠图模型配置参数同时使用。")
+        environment.pop(MATTING_MODEL_ENV, None)
+        environment.pop(MATTING_SHA256_ENV, None)
+        return environment
+    if explicit_model != explicit_digest:
+        raise ControlError("请同时指定 --matting-model 和 --matting-sha256。")
+    if explicit_model:
+        model, digest = args.matting_model, args.matting_sha256
+    else:
+        model, digest = environment.get(MATTING_MODEL_ENV), environment.get(MATTING_SHA256_ENV)
+        if model is None and digest is None:
+            return environment
+        if not model or not digest:
+            raise ControlError("现有抠图模型配置不完整。请重新指定模型及校验值，或使用 --disable-matting。")
+    model, digest = _verified_model(Path(model), digest)
+    environment.update({MATTING_MODEL_ENV: model, MATTING_SHA256_ENV: digest})
+    return environment
+
+
 def launch_call(*arguments: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [LAUNCHCTL, *arguments], capture_output=True, text=True, timeout=30, check=False
@@ -180,7 +244,7 @@ def _activate(release: Path) -> None:
         os.replace(link, ACTIVE)
 
 
-def _stage_release() -> Path:
+def _stage_release(*, matting: bool = False) -> Path:
     uv = shutil.which("uv")
     if not uv:
         raise ControlError("未找到 uv，无法安装锁定依赖。")
@@ -197,17 +261,26 @@ def _stage_release() -> Path:
         env = dict(os.environ)
         env.pop("VIRTUAL_ENV", None)
         env["UV_PROJECT_ENVIRONMENT"] = str(release / ".venv")
-        subprocess.run(
-            [uv, "sync", "--locked", "--no-dev", "--no-python-downloads", "--python", sys.executable],
-            cwd=release, env=env, check=True,
-        )
+        command = [uv, "sync", "--locked", "--no-dev", "--no-python-downloads", "--python", sys.executable]
+        if matting:
+            command.extend(("--extra", "matting"))
+        subprocess.run(command, cwd=release, env=env, check=True)
+        if matting:
+            runtime = subprocess.run(
+                [str(release / ".venv/bin/python"), "-I", "-c",
+                 "import numpy, onnxruntime; "
+                 "raise SystemExit('CPUExecutionProvider' not in onnxruntime.get_available_providers())"],
+                cwd=release, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
+            )
+            if runtime.returncode:
+                raise ControlError("本机无法加载已安装的 CPU 抠图推理环境。")
         return release
     except BaseException:
         shutil.rmtree(release)
         raise
 
 
-def _launch_plist(release: Path, settings: list[str]) -> bytes:
+def _launch_plist(release: Path, settings: list[str], environment: dict[str, str] | None = None) -> bytes:
     return plistlib.dumps({
         "Label": LABEL,
         "ProgramArguments": [str(release / ".venv/bin/python"), "-m", "hub", "serve", *settings],
@@ -218,7 +291,7 @@ def _launch_plist(release: Path, settings: list[str]) -> bytes:
         "ExitTimeOut": 30,
         "StandardOutPath": str(LOGS / "hub.log"),
         "StandardErrorPath": str(LOGS / "hub-error.log"),
-        "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "PYTHONUNBUFFERED": "1"},
+        "EnvironmentVariables": DEFAULT_LAUNCH_ENVIRONMENT if environment is None else environment,
     })
 
 
@@ -237,6 +310,7 @@ def install(args: argparse.Namespace) -> None:
     if ACTIVE.exists() and not ACTIVE.is_symlink():
         raise ControlError(f"现有路径 {ACTIVE} 不是安装器管理的版本链接。")
     settings = _settings(args)
+    environment = _launch_environment(args, read_plist())
     admin_port = int(_flag_value(settings, "--admin-port") or DEFAULT_ADMIN_PORT)
     for directory in (DATA, LOGS):
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -244,7 +318,7 @@ def install(args: argparse.Namespace) -> None:
     previous_plist = PLIST.read_bytes() if PLIST.is_file() else None
     previous_release = ACTIVE.resolve() if ACTIVE.is_symlink() else None
     previously_loaded = loaded()
-    release = _stage_release()
+    release = _stage_release(matting=MATTING_MODEL_ENV in environment)
     try:
         stop()
     except Exception:
@@ -252,7 +326,7 @@ def install(args: argparse.Namespace) -> None:
         raise
     try:
         with stopped_data():
-            _write_plist(_launch_plist(release, settings))
+            _write_plist(_launch_plist(release, settings, environment))
             _activate(release)
         start()
         _wait_ready(admin_port)
@@ -392,6 +466,9 @@ def parser() -> argparse.ArgumentParser:
     setup.add_argument("--port", type=int)
     setup.add_argument("--admin-port", type=int, default=argparse.SUPPRESS)
     setup.add_argument("--profile", type=Path)
+    setup.add_argument("--matting-model", type=Path, help="外部本地 ONNX 抠图模型的绝对路径")
+    setup.add_argument("--matting-sha256", help="抠图模型的预期 SHA-256")
+    setup.add_argument("--disable-matting", action="store_true", help="停用本地模型且保留模型文件")
     sub.add_parser("start", help="启动 Hub")
     sub.add_parser("stop", help="停止当前登录会话的 Hub")
     sub.add_parser("status", help="查询本机 Hub 状态")
