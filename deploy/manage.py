@@ -1,4 +1,4 @@
-"""Install and manage the per-user P0 Hub on an Apple Silicon Mac."""
+"""Install and manage the per-user Hub on an Apple Silicon Mac."""
 
 import argparse
 import contextlib
@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -26,6 +25,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
 
 from macos.diagnostics import airprint_evidence, environment_evidence
+from deploy.backup_archive import BackupError, stage_restore, write_backup
 from hub.settings import Settings
 
 
@@ -45,6 +45,7 @@ DEFAULT_LAUNCH_ENVIRONMENT = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "PYTHONUN
 MATTING_MODEL_ENV = "PRINT_STUDIO_MATTING_MODEL"
 MATTING_SHA256_ENV = "PRINT_STUDIO_MATTING_SHA256"
 MAX_MATTING_MODEL_BYTES = 64 * 1024 * 1024
+UPGRADE_MARKER = "upgrade.pending"
 
 
 class ControlError(Exception):
@@ -85,7 +86,8 @@ def _settings(args: argparse.Namespace) -> list[str]:
     previous = read_plist().get("ProgramArguments", [])
     port = args.port if args.port is not None else int(_flag_value(previous, "--port") or DEFAULT_PORT)
     admin_port = configured_admin_port(args.admin_port)
-    settings = ["--data-dir", str(DATA), "--port", str(port), "--admin-port", str(admin_port)]
+    settings = ["--data-dir", str(DATA), "--port", str(port), "--admin-port", str(admin_port),
+                "--log-dir", str(LOGS)]
 
     lan_changed = any((args.lan_host, args.lan_cidr, args.allow_http, args.tls_cert, args.tls_key))
     if args.local_only and lan_changed:
@@ -216,14 +218,71 @@ def operation_lock():
             fcntl.flock(file, fcntl.LOCK_UN)
 
 
+def _data_exists() -> bool:
+    if DATA.is_symlink() or (DATA.exists() and not DATA.is_dir()):
+        raise ControlError(f"Hub 数据路径 {DATA} 须为本地目录。")
+    return DATA.is_dir()
+
+
 @contextlib.contextmanager
-def stopped_data():
-    with (DATA / "hub.lock").open("a") as instance_lock:
+def stopped_data(directory: Path | None = None):
+    directory = DATA if directory is None else directory
+    fd = os.open(directory / "hub.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a") as instance_lock:
         try:
             fcntl.flock(instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ControlError("另一个 Hub 进程正在使用同一数据目录，请先停止它。") from exc
         yield
+
+
+def _current_data_lock():
+    return stopped_data() if _data_exists() else contextlib.nullcontext()
+
+
+class DataSwitch:
+    """Keep both trees during a same-filesystem deployment or restore."""
+
+    def __init__(self, operation: str):
+        directory = ROOT / "recovery"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        self.directory = Path(tempfile.mkdtemp(dir=directory, prefix=operation + "-"))
+        self.staged = self.directory / "candidate-data"
+        self.previous = self.directory / "previous-data"
+        self.failed = self.directory / "failed-data"
+        self.started = False
+
+    def activate(self) -> None:
+        self.started = True
+        if _data_exists():
+            DATA.rename(self.previous)
+        if DATA.exists() or DATA.is_symlink():
+            raise ControlError(f"数据目录 {DATA} 已被其他进程创建。")
+        self.staged.rename(DATA)
+
+    def rollback(self) -> None:
+        if not self.started:
+            return
+        if not self.staged.exists() and _data_exists():
+            DATA.rename(self.failed)
+        if self.previous.is_dir():
+            if DATA.exists() or DATA.is_symlink():
+                raise ControlError(f"数据目录 {DATA} 已被其他进程创建。")
+            self.previous.rename(DATA)
+
+    def commit(self) -> None:
+        (DATA / UPGRADE_MARKER).unlink()
+
+    def mark(self) -> None:
+        (self.staged / UPGRADE_MARKER).touch(mode=0o600, exist_ok=False)
+
+    def preserve_installation(self, plist: bytes | None, release: Path | None) -> None:
+        if plist is not None:
+            previous_plist = self.directory / "previous.plist"
+            previous_plist.write_bytes(plist)
+            previous_plist.chmod(0o600)
+        if release is not None:
+            (self.directory / "previous-app").symlink_to(release, target_is_directory=True)
 
 
 def _write_plist(content: bytes) -> None:
@@ -249,7 +308,7 @@ def _stage_release(*, matting: bool = False) -> Path:
     if not uv:
         raise ControlError("未找到 uv，无法安装锁定依赖。")
     RELEASES.mkdir(exist_ok=True, mode=0o700)
-    release = Path(tempfile.mkdtemp(dir=RELEASES, prefix="p0-"))
+    release = Path(tempfile.mkdtemp(dir=RELEASES, prefix="release-"))
     try:
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
         for name in ("hub", "config", "deploy", "macos", "fixtures"):
@@ -306,32 +365,55 @@ def _wait_ready(port: int) -> None:
     raise ControlError(f"Hub 管理端未就绪。请查看 {LOGS / 'hub-error.log'}。")
 
 
+def _restart_was_loaded(was_loaded: bool, port: int) -> None:
+    if was_loaded:
+        start()
+        _wait_ready(port)
+
+
+def _rollback_data(switch: DataSwitch, was_loaded: bool, port: int, restore_configuration=None) -> None:
+    try:
+        stop()
+        with _current_data_lock():
+            switch.rollback()
+            if restore_configuration is not None:
+                restore_configuration()
+        _restart_was_loaded(was_loaded, port)
+    except (ControlError, OSError, ValueError, subprocess.SubprocessError) as error:
+        raise ControlError(
+            f"未能安全恢复操作前的 Hub。数据和恢复文件保留在 {DATA} 及 {switch.directory}。{error}"
+        ) from error
+
+
 def install(args: argparse.Namespace) -> None:
     if ACTIVE.exists() and not ACTIVE.is_symlink():
         raise ControlError(f"现有路径 {ACTIVE} 不是安装器管理的版本链接。")
+    previous_directory = _data_exists()
+    pending = DATA / UPGRADE_MARKER
+    if pending.exists() or pending.is_symlink():
+        raise ControlError(f"检测到未完成的数据切换。请先检查 {ROOT / 'recovery'} 中的恢复目录。")
     settings = _settings(args)
     environment = _launch_environment(args, read_plist())
     admin_port = int(_flag_value(settings, "--admin-port") or DEFAULT_ADMIN_PORT)
-    for directory in (DATA, LOGS):
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        directory.chmod(0o700)
+    LOGS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    LOGS.chmod(0o700)
     previous_plist = PLIST.read_bytes() if PLIST.is_file() else None
     previous_release = ACTIVE.resolve() if ACTIVE.is_symlink() else None
-    previously_loaded = loaded()
+    previous_port = configured_admin_port(None)
     release = _stage_release(matting=MATTING_MODEL_ENV in environment)
     try:
+        switch = DataSwitch("upgrade")
+        switch.preserve_installation(previous_plist, previous_release)
+        configuration_changed = False
+        previously_loaded = loaded()
         stop()
-    except Exception:
+    except BaseException:
         shutil.rmtree(release)
         raise
-    try:
-        with stopped_data():
-            _write_plist(_launch_plist(release, settings, environment))
-            _activate(release)
-        start()
-        _wait_ready(admin_port)
-    except Exception:
-        stop()
+
+    def restore_configuration() -> None:
+        if not configuration_changed:
+            return
         if previous_plist is None:
             PLIST.unlink(missing_ok=True)
         else:
@@ -340,11 +422,33 @@ def install(args: argparse.Namespace) -> None:
             ACTIVE.unlink(missing_ok=True)
         else:
             _activate(previous_release)
-        if previously_loaded:
-            start()
-        shutil.rmtree(release)
+
+    try:
+        with _current_data_lock():
+            if _data_exists() != previous_directory:
+                raise ControlError("安装期间数据目录发生变化，请重新运行安装。")
+            if previous_directory:
+                shutil.copytree(DATA, switch.staged, symlinks=True, ignore=shutil.ignore_patterns("hub.lock"))
+            else:
+                switch.staged.mkdir(mode=0o700)
+            switch.staged.chmod(0o700)
+            switch.mark()
+            with stopped_data(switch.staged):
+                switch.activate()
+                configuration_changed = True
+                _write_plist(_launch_plist(release, settings, environment))
+                _activate(release)
+        start()
+        _wait_ready(admin_port)
+        switch.commit()
+    except BaseException as error:
+        _rollback_data(switch, previously_loaded, previous_port, restore_configuration)
+        if switch.failed.is_dir():
+            error.add_note(f"失败候选的数据保留在 {switch.failed}。")
         raise
     print(f"Hub 已启动。管理命令：\"{ACTIVE / 'deploy/ctl'}\"")
+    if previous_directory:
+        print(f"升级前的数据保留在 {switch.previous}。")
 
 
 def uninstall() -> None:
@@ -357,47 +461,70 @@ def uninstall() -> None:
     print(f"Hub 和 LaunchAgent 已移除。保留数据 {DATA} 和日志 {LOGS}。")
 
 
-def _write_backup(zip_path: Path) -> None:
-    ignored = {"admin-token", "hub.sqlite3", "hub.sqlite3-wal", "hub.sqlite3-shm",
-               "hub.sqlite3-journal", "hub.lock", "tmp"}
-    with tempfile.TemporaryDirectory(prefix="printstudio-backup-") as scratch:
-        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            db_file = DATA / "hub.sqlite3"
-            if db_file.is_file():
-                snapshot = Path(scratch) / "hub.sqlite3"
-                with contextlib.closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as source:
-                    with contextlib.closing(sqlite3.connect(snapshot)) as target:
-                        source.backup(target)
-                archive.write(snapshot, "data/hub.sqlite3")
-            for path in DATA.rglob("*"):
-                if path.is_symlink() or not path.is_file():
-                    continue
-                relative = path.relative_to(DATA)
-                if relative.parts[0] not in ignored:
-                    archive.write(path, Path("data") / relative)
-
-
 def backup(destination: Path) -> None:
-    if not DATA.is_dir():
+    if not _data_exists():
         raise ControlError("没有可备份的 Hub 数据目录。")
-    destination = destination.expanduser().resolve()
-    if destination.suffix.lower() != ".zip" or destination.exists() or destination.is_relative_to(DATA):
+    destination = destination.expanduser()
+    if destination.is_symlink():
+        raise ControlError("备份目标须为尚不存在的 .zip 文件。")
+    destination = destination.resolve()
+    if destination.suffix.lower() != ".zip" or destination.exists() or destination.is_relative_to(DATA.resolve()):
         raise ControlError("请选择数据目录之外尚不存在的 .zip 备份路径。")
+    if not destination.parent.is_dir():
+        raise ControlError("备份目标的父目录不存在。")
     was_loaded = loaded()
+    port = configured_admin_port(None)
     stop()
     try:
         with stopped_data():
-            fd, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".printstudio-backup-")
-            os.close(fd)
-            try:
-                _write_backup(Path(temporary))
+            with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".printstudio-backup-") as scratch:
+                temporary = Path(scratch) / "backup.zip"
+                summary = write_backup(DATA, temporary)
+                temporary.chmod(0o600)
                 os.link(temporary, destination)
-            finally:
-                Path(temporary).unlink(missing_ok=True)
     finally:
-        if was_loaded:
-            start()
-    print(f"已写入私有权限备份 {destination}。")
+        _restart_was_loaded(was_loaded, port)
+    dump({"archive": str(destination), **summary})
+
+
+def verify_backup(archive: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="printstudio-verify-") as scratch:
+        dump({"verified": True, **stage_restore(archive.expanduser().resolve(), Path(scratch))})
+
+
+def restore(archive: Path, *, confirm: bool) -> None:
+    if not confirm:
+        raise ControlError("恢复会替换当前活跃数据。请先运行 verify-backup，再使用 restore ARCHIVE --confirm。")
+    pending = DATA / UPGRADE_MARKER
+    if pending.exists() or pending.is_symlink():
+        raise ControlError(f"检测到未完成的数据切换。请先检查 {ROOT / 'recovery'} 中的恢复目录。")
+    source = archive.expanduser().resolve()
+    switch = DataSwitch("restore")
+    switch.staged.mkdir(mode=0o700)
+    try:
+        summary = stage_restore(source, switch.staged)
+        switch.mark()
+        was_loaded = loaded()
+        port = configured_admin_port(None)
+        if was_loaded and type(admin_request(port, "/diagnostics").get("maintenanceMode")) is not bool:
+            raise ControlError("当前运行的 Hub 不能在维护模式下恢复，请先将其升级再试。")
+        stop()
+    except BaseException:
+        shutil.rmtree(switch.directory)
+        raise
+
+    try:
+        with _current_data_lock(), stopped_data(switch.staged):
+            switch.activate()
+        _restart_was_loaded(was_loaded, port)
+        switch.commit()
+    except BaseException as error:
+        _rollback_data(switch, was_loaded, port)
+        if switch.failed.is_dir():
+            error.add_note(f"未启用的恢复数据保留在 {switch.failed}。")
+        raise
+    dump({"restored": True, "running": was_loaded,
+          "previousData": str(switch.previous) if switch.previous.is_dir() else None, **summary})
 
 
 def admin_request(port: int, endpoint: str, body: dict | None = None, *, timeout: float = 5) -> dict:
@@ -453,7 +580,7 @@ def dump(data: dict) -> None:
 
 
 def parser() -> argparse.ArgumentParser:
-    cli = argparse.ArgumentParser(description="Print Studio P0 Mac 本地管理")
+    cli = argparse.ArgumentParser(description="Print Studio Mac 本地管理")
     cli.add_argument("--admin-port", type=int, help="覆盖本地管理端口")
     sub = cli.add_subparsers(dest="command", required=True)
     setup = sub.add_parser("install", help="安装或更新 Hub 和用户 LaunchAgent")
@@ -479,7 +606,9 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("pair-sessions", help="查看等待本机确认的配对")
     confirm = sub.add_parser("pair-confirm", help="批准或拒绝一次配对")
     confirm.add_argument("session_id")
-    confirm.add_argument("--deny", action="store_true")
+    decision = confirm.add_mutually_exclusive_group()
+    decision.add_argument("--deny", action="store_true")
+    decision.add_argument("--recover-device", metavar="DEVICE_ID", help="批准配对并恢复已撤销设备的资料归属")
     sub.add_parser("devices", help="查看已配对设备")
     revoke = sub.add_parser("revoke", help="撤销设备访问权限")
     revoke.add_argument("device_id")
@@ -488,6 +617,11 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("probe", help="执行本机 CUPS 验收探针")
     archive = sub.add_parser("backup", help="短暂停服并生成数据 ZIP")
     archive.add_argument("destination", type=Path)
+    verify = sub.add_parser("verify-backup", help="核查 ZIP 及其数据库，不更改当前数据")
+    verify.add_argument("archive", type=Path)
+    recovery = sub.add_parser("restore", help="从已验证的备份恢复数据")
+    recovery.add_argument("archive", type=Path)
+    recovery.add_argument("--confirm", action="store_true", help="确认切换数据并保留切换前的数据目录")
     sub.add_parser("uninstall", help="移除 Hub，保留用户数据和日志")
     return cli
 
@@ -499,7 +633,10 @@ def main(argv: list[str]) -> int:
                   {**os.environ, "PYTHONPATH": str(SOURCE)})
     args = parser().parse_args(argv)
     command = args.command
-    if command in {"install", "start", "stop", "backup", "uninstall"}:
+    if command == "verify-backup":
+        verify_backup(args.archive)
+        return 0
+    if command in {"install", "start", "stop", "backup", "restore", "uninstall"}:
         require_mac()
         with operation_lock():
             if command == "install":
@@ -513,6 +650,8 @@ def main(argv: list[str]) -> int:
                 print("Hub 已停止。")
             elif command == "backup":
                 backup(args.destination)
+            elif command == "restore":
+                restore(args.archive, confirm=args.confirm)
             else:
                 uninstall()
         return 0
@@ -532,8 +671,10 @@ def main(argv: list[str]) -> int:
     elif command == "pair-sessions":
         dump(admin_request(port, "/pair"))
     elif command == "pair-confirm":
-        dump(admin_request(port, f"/pair/{quote(args.session_id, safe='')}/confirm",
-                           {"approve": not args.deny}))
+        body = {"approve": not args.deny}
+        if args.recover_device is not None:
+            body["recoverDeviceId"] = args.recover_device
+        dump(admin_request(port, f"/pair/{quote(args.session_id, safe='')}/confirm", body))
     elif command == "devices":
         dump(admin_request(port, "/devices"))
     elif command == "revoke":
@@ -544,6 +685,8 @@ def main(argv: list[str]) -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except (ControlError, OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as exc:
+    except (BackupError, ControlError, OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as exc:
         print(str(exc), file=sys.stderr)
+        for note in getattr(exc, "__notes__", []):
+            print(note, file=sys.stderr)
         sys.exit(1)

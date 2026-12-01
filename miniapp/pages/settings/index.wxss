@@ -1,0 +1,64 @@
+@import "../photo/index.wxss";
+
+.address {
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12rpx;
+  margin-top: 14rpx;
+}
+
+.fact {
+  min-width: 0;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  background: #f4f7f3;
+}
+
+.status-lines,
+.cleanup-items {
+  margin-top: 16rpx;
+  border-top: 1rpx solid #e2e9e3;
+}
+
+.status-line,
+.cleanup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  border-bottom: 1rpx solid #e2e9e3;
+}
+
+.status-line {
+  padding: 12rpx 0;
+  font-size: 27rpx;
+  line-height: 1.4;
+}
+
+.status-line text:last-child {
+  text-align: right;
+  color: #40564a;
+}
+
+.cleanup-row {
+  padding: 12rpx 0;
+}
+
+.cleanup-row .button {
+  min-height: 72rpx;
+}
+
+.danger {
+  color: #982816;
+  border-color: #e9c8c2;
+  background: #fff6f3;
+}
+
+.danger-note {
+  color: #8e2b19;
+  background: #fff6f3;
+}

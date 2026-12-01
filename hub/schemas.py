@@ -20,6 +20,7 @@ class ClaimRequest(Input):
 
 class ConfirmRequest(Input):
     approve: bool
+    recoverDeviceId: Id | None = None
 
 
 class PrintSpec(Input):

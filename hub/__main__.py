@@ -11,6 +11,7 @@ import sys
 
 import uvicorn
 
+from .log_output import log_output
 from .main import create_admin, create_public
 from .runtime import Runtime
 from .settings import Settings
@@ -32,18 +33,19 @@ def listening(host: str, port: int):
         yield listener
 
 
-async def serve(settings: Settings) -> int:
+async def serve(settings: Settings, *, log_dir: Path | None = None) -> int:
     runtime = Runtime(settings)
+    log_config = None if log_dir is not None else uvicorn.config.LOGGING_CONFIG
     public = ManagedServer(uvicorn.Config(
         create_public(runtime), host=settings.lan_host, port=settings.port,
-        proxy_headers=False, access_log=False,
+        proxy_headers=False, access_log=False, log_config=log_config,
         timeout_graceful_shutdown=15,
         ssl_certfile=str(settings.tls_cert) if settings.tls_cert else None,
         ssl_keyfile=str(settings.tls_key) if settings.tls_key else None,
     ))
     admin = ManagedServer(uvicorn.Config(
         create_admin(runtime), host="127.0.0.1", port=settings.admin_port,
-        proxy_headers=False, access_log=False, timeout_graceful_shutdown=5,
+        proxy_headers=False, access_log=False, log_config=log_config, timeout_graceful_shutdown=5,
     ))
     with (
         listening(settings.lan_host, settings.port) as lan_listener,
@@ -91,6 +93,7 @@ def main() -> int:
     run.add_argument("--tls-cert", type=Path)
     run.add_argument("--tls-key", type=Path)
     run.add_argument("--profile", type=Path)
+    run.add_argument("--log-dir", type=Path, help="write private daily operational logs to this directory")
     export = commands.add_parser("openapi", help="print the OpenAPI contract")
     export.add_argument("--admin", action="store_true")
     args = parser.parse_args()
@@ -100,11 +103,15 @@ def main() -> int:
         return 0
     flags = vars(args)
     del flags["command"]
+    log_dir = flags.pop("log_dir")
+    if log_dir is not None:
+        log_dir = log_dir.expanduser().resolve()
     for name in ("data_dir", "tls_cert", "tls_key", "profile"):
         if flags[name]:
             flags[name] = flags[name].expanduser().resolve()
     try:
-        return asyncio.run(serve(Settings(**flags)))
+        with log_output(log_dir):
+            return asyncio.run(serve(Settings(**flags), log_dir=log_dir))
     except (OSError, ValueError) as exc:
         print(f"Hub 启动失败，{exc}", file=sys.stderr)
         return 1

@@ -72,12 +72,15 @@
 
   <view class="card">
     <view class="card-heading"><text class="card-title">工作台</text></view>
-    <view wx:if="{{connectionStatus === 'online'}}" class="actions">
-      <navigator class="button secondary grow" url="/pages/photo/index">编辑照片</navigator>
-      <navigator class="button secondary grow" url="/pages/tools/index">扫描与 PDF</navigator>
-      <navigator class="button secondary grow" url="/pages/library/index">文件与历史</navigator>
+    <view class="actions">
+      <block wx:if="{{connectionStatus === 'online'}}">
+        <navigator class="button secondary grow" url="/pages/photo/index">编辑照片</navigator>
+        <navigator class="button secondary grow" url="/pages/tools/index">扫描与 PDF</navigator>
+        <navigator class="button secondary grow" url="/pages/library/index">文件与历史</navigator>
+      </block>
+      <navigator class="button secondary grow" url="/pages/settings/index">设置与隐私</navigator>
     </view>
-    <text wx:else class="helper section-note">连接到 Mac 后可编辑照片、处理文档和查看文件。</text>
+    <text wx:if="{{connectionStatus !== 'online'}}" class="helper section-note">连接到 Mac 后可编辑照片、处理文档和查看文件。</text>
   </view>
 
   <view class="card">

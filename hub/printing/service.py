@@ -75,6 +75,9 @@ CREATE TABLE IF NOT EXISTS print_job_sources (
     name TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS print_job_sources_asset ON print_job_sources(asset_id);
+CREATE TABLE IF NOT EXISTS hidden_print_jobs (
+    job_id TEXT PRIMARY KEY REFERENCES print_jobs(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS print_batches (
     device_id TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -381,7 +384,8 @@ class PrintService:
             rows = connection.execute(
                 "SELECT job.*, source.name AS file_name FROM print_jobs AS job "
                 "LEFT JOIN print_job_sources AS source ON source.job_id=job.id "
-                "WHERE job.device_id=? AND job.created_at>=?" + where
+                "WHERE job.device_id=? AND job.created_at>=? "
+                "AND NOT EXISTS (SELECT 1 FROM hidden_print_jobs WHERE job_id=job.id)" + where
                 + " ORDER BY job.created_at DESC, job.id DESC LIMIT ?",
                 (*params, limit + 1),
             ).fetchall()
@@ -393,6 +397,8 @@ class PrintService:
     def reprint_source(self, owner_id: str, job_id: str) -> tuple[str, dict]:
         with self._connection() as connection:
             row = self._get_owned(connection, owner_id, job_id)
+            if connection.execute("SELECT 1 FROM hidden_print_jobs WHERE job_id=?", (job_id,)).fetchone():
+                raise PrintError(404, "PRINT_JOB_NOT_FOUND", "未找到历史打印任务。")
             if row["state"] not in TERMINAL_STATES:
                 raise PrintError(409, "PRINT_JOB_ACTIVE", "请等待原任务结束，再重新生成预览。")
             source = connection.execute("SELECT asset_id FROM print_job_sources WHERE job_id=?", (job_id,)).fetchone()

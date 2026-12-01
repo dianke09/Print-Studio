@@ -16,7 +16,7 @@ from .errors import HubError
 
 UUID_HEX = re.compile(r"[0-9a-f]{32}")
 ASSET_LIFETIME = 24 * 60 * 60
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 CONVERSION_TEMP_PREFIX = "conversion-"
 
 
@@ -49,7 +49,7 @@ class Store:
         self.temporary = directory / "tmp"
         self.admin_token_path = directory / "admin-token"
 
-    def initialize(self) -> None:
+    def initialize(self, *, cleanup: bool = True) -> None:
         for path in (self.directory, self.assets, self.temporary):
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
             path.chmod(0o700)
@@ -70,7 +70,8 @@ class Store:
             with open(self.admin_token_path, "x", opener=opener_private) as fd:
                 fd.write(secrets.token_urlsafe(32) + "\n")
         self.admin_token_path.chmod(0o600)
-        self.cleanup(startup=True)
+        if cleanup:
+            self.cleanup(startup=True)
 
     @contextmanager
     def connection(self):
@@ -124,7 +125,8 @@ class Store:
             if result.rowcount != 1:
                 raise HubError(410, "PAIR_EXPIRED", "配对码无效、已使用或已过期，请在 Mac 上重新生成")
             db.execute(
-                "INSERT INTO pair_sessions VALUES (?, ?, ?, ?, 'pending', ?)",
+                """INSERT INTO pair_sessions (id, poll_hash, name, peer, state, expires_at)
+                   VALUES (?, ?, ?, ?, 'pending', ?)""",
                 (session, digest(poll_token), name, peer, expires),
             )
         return {"sessionId": session, "pollToken": poll_token, "expiresAt": timestamp(expires)}
@@ -141,12 +143,18 @@ class Store:
             for row in rows
         ]
 
-    def confirm(self, id_: str, approve: bool) -> str:
+    def confirm(self, id_: str, approve: bool, *, recover_device_id: str | None = None) -> str:
         state = "approved" if approve else "rejected"
         with self.write() as db:
+            if recover_device_id is not None:
+                if not approve or not db.execute(
+                    "SELECT 1 FROM paired_devices WHERE id=? AND revoked_at IS NOT NULL", (recover_device_id,),
+                ).fetchone():
+                    raise HubError(409, "RECOVERY_DEVICE_UNAVAILABLE", "请先选择一个已撤销的旧设备，再确认接回其文件")
             result = db.execute(
-                "UPDATE pair_sessions SET state=? WHERE id=? AND state='pending' AND expires_at>?",
-                (state, id_, now()),
+                """UPDATE pair_sessions SET state=?, recover_device_id=?
+                   WHERE id=? AND state='pending' AND expires_at>?""",
+                (state, recover_device_id, id_, now()),
             )
             if result.rowcount != 1:
                 raise HubError(410, "PAIR_EXPIRED", "配对请求已处理或已过期")
@@ -162,12 +170,21 @@ class Store:
             if row["state"] != "approved":
                 return {"state": row["state"]}
             token = secrets.token_urlsafe(32)
-            device_id = uuid4().hex
+            device_id = row["recover_device_id"] or uuid4().hex
             current = now()
-            db.execute(
-                "INSERT INTO paired_devices VALUES (?, ?, ?, ?, ?, NULL)",
-                (device_id, digest(token), row["name"], current, current),
-            )
+            if row["recover_device_id"]:
+                updated = db.execute(
+                    """UPDATE paired_devices SET token_hash=?, name=?, last_seen=?, revoked_at=NULL
+                       WHERE id=? AND revoked_at IS NOT NULL""",
+                    (digest(token), row["name"], current, device_id),
+                )
+                if not updated.rowcount:
+                    raise HubError(409, "RECOVERY_DEVICE_UNAVAILABLE", "旧设备已经接回，请让 Mac 上的管理员重新配对")
+            else:
+                db.execute(
+                    "INSERT INTO paired_devices VALUES (?, ?, ?, ?, ?, NULL)",
+                    (device_id, digest(token), row["name"], current, current),
+                )
             db.execute("UPDATE pair_sessions SET state='claimed' WHERE id=?", (id_,))
         return {"state": "approved", "token": token, "deviceId": device_id, "hubId": self.hub_id}
 

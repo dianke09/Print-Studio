@@ -290,7 +290,7 @@ def test_conversion_migration_preserves_p0_database(tmp_path):
     store.initialize()
     assert store.hub_id == "a" * 32
     with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert db.execute("SELECT count(*) FROM asset_tasks").fetchone()[0] == 0
 
 

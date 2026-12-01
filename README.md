@@ -120,7 +120,7 @@ PDF 工具支持合并、提取、分组拆分、页面重排与旋转、图片�
 | 队列结果未知 | 在 Mac 查看队列并人工检查纸张或任务状态。仅在确认后手工重新发起。 |
 | 装纸、相册权限报错 | 核对打印机纸型、介质和进纸方式。相册权限可在微信的小程序设置和系统设置中重新开启。 |
 
-## 管理、备份和卸载
+## 管理、升级和备份
 
 数据默认放在 `~/Library/Application Support/PrintStudio/data`，日志在 `~/Library/Logs/PrintStudio`。安装的 LaunchAgent 在用户登录后运行，Mac 睡眠、关机或注销时 Hub 可能不可达。
 
@@ -129,11 +129,31 @@ PDF 工具支持合并、提取、分组拆分、页面重排与旋转、图片�
 "$ctl" devices
 "$ctl" revoke DEVICE_ID
 "$ctl" backup /absolute/path/PrintStudio-backup.zip
+"$ctl" verify-backup /absolute/path/PrintStudio-backup.zip
 "$ctl" stop
 "$ctl" start
 "$ctl" uninstall
 ```
 
-备份会短时停止 Hub，并恢复之前的运行状态。需要切回仅本机访问时，从项目目录执行 `./deploy/install.sh --local-only`。备份中含本地私密资料和配置，应保存在可信位置。卸载保留用户数据与日志。
+备份会短时停止 Hub，并恢复之前的运行状态。ZIP 包含文件、SQLite 快照和已保存的打印配置，使用 SHA-256 检查完整性。备份含私密资料，请保存在可信位置。卸载会保留数据和日志。
+
+升级时，从新版本目录运行 `./deploy/install.sh`。候选 Hub 在维护模式启动并核对本地管理服务，完成后恢复设备连接和队列。安装器保留升级前的数据目录。候选启动失败时，确认候选已停止后才恢复旧版本。安装输出会注明恢复目录。日常运行日志位于 `~/Library/Logs/PrintStudio/operations.log`，按日轮转。
+
+### 从备份恢复
+
+先在 Mac 上安装支持维护模式的当前版本，再运行校验和恢复命令。恢复会保留被替换的本地数据目录，重置配对凭证，并在历史中标记快照里的未完成打印任务。结果不确定的打印任务需要核对实体出纸或系统队列。
+
+```bash
+"$ctl" verify-backup /absolute/path/PrintStudio-backup.zip
+"$ctl" restore /absolute/path/PrintStudio-backup.zip --confirm
+```
+
+在小程序用新配对码发起连接。通过 `ctl devices` 查找被撤销的原设备 ID，通过 `ctl pair-sessions` 核对新会话，随后在 Mac 上执行 `ctl pair-confirm SESSION_ID --recover-device DEVICE_ID`。新的凭证沿用原设备的文件归属。
+
+### 设置与隐私
+
+小程序「设置」可查看 Hub 状态、磁盘和功能可用性，预览清理范围，或撤销本机设备凭证。清理范围包括临时文件、照片和已结束的打印历史。收藏和活动任务引用会保留。另存的备份由使用者管理。
+
+切换回仅本机访问时，从项目目录运行 `./deploy/install.sh --local-only`。菜单栏应用的构建与操作见 [macOS 菜单栏说明](native/menu-bar/README.md)。
 
 文档打印和拍照扫描流程无需加载模型。设备扫描先走 macOS 系统扫描后导入的路径，远程触发须通过独立的 P0-S 验收，设备发现与能力查询可用 [本机扫描仪检测工具](native/scan-helper/README.md)。变更与限制见 [变更记录](docs/CHANGELOG.md)。

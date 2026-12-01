@@ -33,6 +33,50 @@
         }
       }
     },
+    "/api/v1/status": {
+      "get": {
+        "summary": "Status",
+        "description": "Report Hub readiness and available capabilities without file or device details.",
+        "operationId": "status_api_v1_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result_HubStatusResult_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/pair": {
       "post": {
         "summary": "Pair",
@@ -158,6 +202,16 @@
             },
             "description": "Not Found"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "410": {
             "content": {
               "application/json": {
@@ -189,6 +243,60 @@
             "description": "Too Many Requests"
           }
         }
+      }
+    },
+    "/api/v1/devices/current/revoke": {
+      "post": {
+        "summary": "Revoke Current Device",
+        "description": "Revoke the pairing associated with the caller's credential.",
+        "operationId": "revoke_current_device_api_v1_devices_current_revoke_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result_RevokeCurrentDeviceResult_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/printers": {
@@ -1943,6 +2051,114 @@
         }
       }
     },
+    "/api/v1/privacy": {
+      "get": {
+        "summary": "Privacy Summary",
+        "description": "Count the device's temporary files, photos, and print history.",
+        "operationId": "privacy_summary_api_v1_privacy_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result_PrivacySummaryResult_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/privacy/cleanup": {
+      "post": {
+        "summary": "Privacy Cleanup",
+        "description": "Preview or apply cleanup to a single device-owned category.",
+        "operationId": "privacy_cleanup_api_v1_privacy_cleanup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyCleanupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result_PrivacyCleanupResult_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/assets/{asset_id}/download": {
       "get": {
         "summary": "Download",
@@ -3604,6 +3820,59 @@
           "transport"
         ],
         "title": "HealthResult"
+      },
+      "HubStatusResult": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "transport": {
+            "type": "string",
+            "enum": [
+              "http",
+              "https"
+            ],
+            "title": "Transport"
+          },
+          "freeBytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Freebytes"
+          },
+          "storageLow": {
+            "type": "boolean",
+            "title": "Storagelow"
+          },
+          "workers": {
+            "$ref": "#/components/schemas/WorkerStatus"
+          },
+          "printQueues": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Printqueues"
+          },
+          "mattingAvailable": {
+            "type": "boolean",
+            "title": "Mattingavailable"
+          },
+          "deviceScanningAvailable": {
+            "type": "boolean",
+            "title": "Devicescanningavailable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "transport",
+          "freeBytes",
+          "storageLow",
+          "workers",
+          "printQueues",
+          "mattingAvailable",
+          "deviceScanningAvailable"
+        ],
+        "title": "HubStatusResult"
       },
       "LibraryItem": {
         "properties": {
@@ -5381,6 +5650,118 @@
         "type": "object",
         "title": "PrintSpec"
       },
+      "PrivacyCleanupRequest": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "temporary",
+              "photos",
+              "history"
+            ],
+            "title": "Scope"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Dryrun"
+          },
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "DELETE"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm",
+            "description": "Required to apply cleanup. Omit when previewing the effect."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope",
+          "dryRun"
+        ],
+        "title": "PrivacyCleanupRequest"
+      },
+      "PrivacyCleanupResult": {
+        "properties": {
+          "files": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Files"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Bytes"
+          },
+          "historyItems": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Historyitems"
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Skipped"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Dryrun"
+          }
+        },
+        "type": "object",
+        "required": [
+          "files",
+          "bytes",
+          "historyItems",
+          "skipped",
+          "dryRun"
+        ],
+        "title": "PrivacyCleanupResult"
+      },
+      "PrivacySummaryResult": {
+        "properties": {
+          "temporaryFiles": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Temporaryfiles"
+          },
+          "temporaryBytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Temporarybytes"
+          },
+          "photoFiles": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Photofiles"
+          },
+          "photoBytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Photobytes"
+          },
+          "historyItems": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Historyitems"
+          }
+        },
+        "type": "object",
+        "required": [
+          "temporaryFiles",
+          "temporaryBytes",
+          "photoFiles",
+          "photoBytes",
+          "historyItems"
+        ],
+        "title": "PrivacySummaryResult"
+      },
       "ReprintResult": {
         "properties": {
           "previewId": {
@@ -5604,6 +5985,24 @@
         ],
         "title": "Result[HealthResult]"
       },
+      "Result_HubStatusResult_": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Requestid"
+          },
+          "data": {
+            "$ref": "#/components/schemas/HubStatusResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "title": "Result[HubStatusResult]"
+      },
       "Result_LibraryItem_": {
         "properties": {
           "requestId": {
@@ -5748,6 +6147,42 @@
         ],
         "title": "Result[PrintJobResult]"
       },
+      "Result_PrivacyCleanupResult_": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Requestid"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PrivacyCleanupResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "title": "Result[PrivacyCleanupResult]"
+      },
+      "Result_PrivacySummaryResult_": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Requestid"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PrivacySummaryResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "title": "Result[PrivacySummaryResult]"
+      },
       "Result_ReprintResult_": {
         "properties": {
           "requestId": {
@@ -5765,6 +6200,24 @@
           "data"
         ],
         "title": "Result[ReprintResult]"
+      },
+      "Result_RevokeCurrentDeviceResult_": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Requestid"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RevokeCurrentDeviceResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "title": "Result[RevokeCurrentDeviceResult]"
       },
       "Result_ScanEdgesResult_": {
         "properties": {
@@ -5850,6 +6303,26 @@
           "data"
         ],
         "title": "Result[dict]"
+      },
+      "RevokeCurrentDeviceResult": {
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Deviceid"
+          },
+          "revoked": {
+            "type": "boolean",
+            "const": true,
+            "title": "Revoked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deviceId",
+          "revoked"
+        ],
+        "title": "RevokeCurrentDeviceResult"
       },
       "ScanEdgesRequest": {
         "properties": {
@@ -6345,6 +6818,29 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WorkerStatus": {
+        "properties": {
+          "print": {
+            "type": "boolean",
+            "title": "Print"
+          },
+          "documents": {
+            "type": "boolean",
+            "title": "Documents"
+          },
+          "maintenance": {
+            "type": "boolean",
+            "title": "Maintenance"
+          }
+        },
+        "type": "object",
+        "required": [
+          "print",
+          "documents",
+          "maintenance"
+        ],
+        "title": "WorkerStatus"
       }
     },
     "securitySchemes": {

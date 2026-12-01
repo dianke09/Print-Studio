@@ -30,6 +30,9 @@ from .schemas import (
     PrintJobResult, Result, SubmitRequest,
 )
 from .settings import Settings
+from .stability_schemas import (
+    HubStatusResult, PrivacyCleanupRequest, PrivacyCleanupResult, PrivacySummaryResult, RevokeCurrentDeviceResult,
+)
 from .store import ASSET_LIFETIME, now, timestamp
 from .tool_schemas import (
     BatchPreviewRequest, BatchPreviewResult, BatchSubmitRequest, BatchSubmitResult,
@@ -84,9 +87,9 @@ def peer_ip(request: Request) -> str:
 
 
 class RequestBoundary:
-    def __init__(self, app, settings: Settings, admin: bool):
+    def __init__(self, app, runtime: Runtime, admin: bool):
         self.app = app
-        self.settings = settings
+        self.runtime = runtime
         self.admin = admin
 
     async def __call__(self, scope, receive, send):
@@ -99,15 +102,21 @@ class RequestBoundary:
         if self.admin:
             allowed = bool(source and source[0] == "127.0.0.1")
         else:
-            allowed = bool(source and self.settings.allows_peer(source[0]))
+            allowed = bool(source and self.runtime.settings.allows_peer(source[0]))
         if not allowed:
             response = error_response(request_id, HubError(403, "NETWORK_DENIED", "地址不在受信任网络"))
+            await response(scope, receive, send)
+            return
+        if (not self.admin or scope["method"] not in {"GET", "HEAD", "OPTIONS"}) and self.runtime.maintenance_mode():
+            response = error_response(request_id, HubError(
+                503, "HUB_MAINTENANCE", "Hub 正在进行维护，请稍后重试", retryable=True,
+            ))
             await response(scope, receive, send)
             return
         headers = Headers(scope=scope)
         limit = 64 * 1024
         if not self.admin and scope["method"] == "POST" and scope["path"] == API + "/assets":
-            limit = self.settings.max_file_bytes + LOCAL_HEADER_SIZE
+            limit = self.runtime.settings.max_file_bytes + LOCAL_HEADER_SIZE
         too_large = HubError(413, "FILE_TOO_LARGE", "上传文件或请求超过大小限制")
         declared = headers.get("content-length")
         if declared is not None:
@@ -155,7 +164,7 @@ def build_app(runtime: Runtime, *, admin: bool) -> FastAPI:
         version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
         lifespan=None if admin else lifespan,
     )
-    app.add_middleware(RequestBoundary, settings=runtime.settings, admin=admin)
+    app.add_middleware(RequestBoundary, runtime=runtime, admin=admin)
 
     @app.exception_handler(HubError)
     async def handled(request: Request, exc: HubError):
@@ -286,6 +295,11 @@ def create_public(runtime: Runtime) -> FastAPI:
     def health(request: Request):
         return ok(request, {"hubId": runtime.hub_id, "version": __version__, "transport": settings.transport})
 
+    @app.get(API + "/status", response_model=Result[HubStatusResult], responses=errors(401, 403))
+    def status(request: Request, _: Annotated[str, Depends(device)]):
+        """Report Hub readiness and available capabilities without file or device details."""
+        return ok(request, runtime.status())
+
     @app.post(API + "/pair", status_code=201, response_model=Result[PairResult],
               responses=errors(403, 410, 422, 429))
     def pair(request: Request, body: PairRequest):
@@ -294,10 +308,18 @@ def create_public(runtime: Runtime) -> FastAPI:
         return ok(request, store.pair(body.code, body.deviceName, peer))
 
     @app.post(API + "/pair/{session_id}/claim", response_model=Result[ClaimResult],
-              response_model_exclude_none=True, responses=errors(403, 404, 410, 422, 429))
+              response_model_exclude_none=True, responses=errors(403, 404, 409, 410, 422, 429))
     def claim(request: Request, session_id: Id, body: ClaimRequest):
         runtime.limiter.check(peer_ip(request), "claim", 90)
         return ok(request, store.claim(session_id, body.pollToken))
+
+    @app.post(API + "/devices/current/revoke", response_model=Result[RevokeCurrentDeviceResult],
+              responses=errors(401, 403, 404))
+    def revoke_current_device(request: Request, owner: Annotated[str, Depends(device)]):
+        """Revoke the pairing associated with the caller's credential."""
+        forbid_cleartext(request, True)
+        store.revoke(owner)
+        return ok(request, {"deviceId": owner, "revoked": True})
 
     @app.get(API + "/printers", response_model=Result[dict], responses=errors(401, 403))
     def printers(request: Request, _: Annotated[str, Depends(device)]):
@@ -472,6 +494,20 @@ def create_public(runtime: Runtime) -> FastAPI:
         forbid_cleartext(request, True)
         return ok(request, runtime.library.delete(owner, asset_id))
 
+    @app.get(API + "/privacy", response_model=Result[PrivacySummaryResult], responses=errors(401, 403))
+    def privacy_summary(request: Request, owner: Annotated[str, Depends(device)]):
+        """Count the device's temporary files, photos, and print history."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.privacy.summary(owner))
+
+    @app.post(API + "/privacy/cleanup", response_model=Result[PrivacyCleanupResult], responses=errors(401, 403, 422))
+    def privacy_cleanup(request: Request, body: PrivacyCleanupRequest, owner: Annotated[str, Depends(device)]):
+        """Preview or apply cleanup to a single device-owned category."""
+        forbid_cleartext(request, True)
+        if not body.dryRun and body.confirm != "DELETE":
+            raise HubError(422, "PRIVACY_CONFIRM_REQUIRED", "请先确认清理范围，再删除所选文件或记录")
+        return ok(request, runtime.privacy.cleanup(owner, body.scope, body.dryRun))
+
     @app.get(API + "/assets/{asset_id}/download", response_class=FileResponse, responses={
         200: {"description": "Original or derived file", "content": {
             mime: {"schema": {"type": "string", "format": "binary"}}
@@ -597,9 +633,14 @@ def create_admin(runtime: Runtime) -> FastAPI:
     def pending(request: Request):
         return ok(request, {"sessions": store.pending()})
 
-    @app.post(prefix + "/pair/{session_id}/confirm", dependencies=authorized)
+    @app.post(prefix + "/pair/{session_id}/confirm", dependencies=authorized,
+              responses=errors(401, 403, 404, 409, 410, 422, 503))
     def confirm(request: Request, session_id: Id, body: ConfirmRequest):
-        return ok(request, {"state": store.confirm(session_id, body.approve)})
+        if body.recoverDeviceId is not None and not body.approve:
+            raise HubError(422, "INVALID_PAIR_RECOVERY", "请批准配对后再恢复设备文件库")
+        return ok(request, {"state": store.confirm(
+            session_id, body.approve, recover_device_id=body.recoverDeviceId,
+        )})
 
     @app.get(prefix + "/devices", dependencies=authorized)
     def devices(request: Request):

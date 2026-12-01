@@ -119,6 +119,31 @@ def test_untraceable_submission_is_unknown_and_not_repeated(printing):
     assert len(adapter.submissions) == 1
 
 
+def test_fifty_confirmations_survive_restarts_without_duplicate_dispatch(printing):
+    service, adapter, details = printing
+    seen = set()
+    for index in range(50):
+        receipt = str(uuid4())
+        adapter.lose_next_response = index % 3 == 0
+        accepted = service.submit("alice", receipt, **details)
+        assert accepted["jobId"] not in seen
+        seen.add(accepted["jobId"])
+        assert service.submit("alice", receipt, **details)["jobId"] == accepted["jobId"]
+        assert service.process_next()
+        if index % 5 == 0:
+            service = PrintService(service.database_path, service.profile_path, adapter=adapter)
+            service.recover()
+        current = service.submit("alice", receipt, **details)
+        assert current["state"] == "Submitted"
+        adapter.jobs[current["spoolId"]] = SpoolObservation("Completed")
+        service.refresh()
+        assert service.get("alice", accepted["jobId"])["state"] == "Completed"
+    assert len(adapter.submissions) == len(seen) == 50
+    assert not service.process_next()
+    assert not list(service.spool_dir.glob("*.pdf"))
+    assert {job["jobId"] for job in service.history("alice", 50)["items"]} == seen
+
+
 def test_queue_is_serial_and_spool_cancellation_is_distinguished(printing):
     service, adapter, details = printing
     first = service.submit("alice", str(uuid4()), **details)

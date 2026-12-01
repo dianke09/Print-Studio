@@ -15,8 +15,10 @@ from .documents_bridge import DocumentWorker
 from .errors import HubError
 from .library import LibraryService
 from .photo.service import PhotoService
+from .photo.matting import matting_available
 from .print_workflow import preview_batch, reprint, submit_batch, submit_print
 from .printing import PrintService
+from .privacy import PrivacyService
 from .settings import Settings
 from .store import Store
 from .tools import ToolService
@@ -54,6 +56,7 @@ class Runtime:
         self.photos = PhotoService(self.conversions)
         self.tools = ToolService(self.conversions)
         self.library = LibraryService(self.store)
+        self.privacy = PrivacyService(self.store)
         self.print_adapter = print_adapter
         self.limiter = AttemptLimiter()
         self.stop = Event()
@@ -68,16 +71,18 @@ class Runtime:
         try:
             fcntl.flock(self.instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             locked = True
-            self.store.initialize()
+            self.store.initialize(cleanup=not self.maintenance_mode())
             self.conversions.recover()
             self.hub_id = self.store.hub_id
             profile = self.settings.profile or self.store.directory / "capability-profile.json"
             self.printing = PrintService(self.store.database, profile, adapter=self.print_adapter)
             self.stop.clear()
             self.threads = [
-                Thread(target=self.printing.run, args=(self.stop,), name="print-dispatch", daemon=True),
-                Thread(target=self._maintenance, name="asset-cleanup", daemon=True),
-                Thread(target=self.conversions.run, args=(self.stop,), name="document-conversion", daemon=True),
+                Thread(target=self._run_when_ready, args=(self.printing.run, self.stop),
+                       name="print-dispatch", daemon=True),
+                Thread(target=self._run_when_ready, args=(self._maintenance,), name="asset-cleanup", daemon=True),
+                Thread(target=self._run_when_ready, args=(self.conversions.run, self.stop),
+                       name="document-conversion", daemon=True),
             ]
             for thread in self.threads:
                 thread.start()
@@ -111,6 +116,16 @@ class Runtime:
             except Exception:
                 logger.exception("Storage maintenance failed")
 
+    def maintenance_mode(self) -> bool:
+        return (self.store.directory / "upgrade.pending").exists()
+
+    def _run_when_ready(self, target, *args) -> None:
+        while self.maintenance_mode():
+            if self.stop.wait(0.1):
+                return
+        if not self.stop.is_set():
+            target(*args)
+
     def check_disk(self) -> None:
         if shutil.disk_usage(self.store.directory).free < self.settings.min_free_bytes:
             raise HubError(503, "DISK_SPACE_LOW", "Hub 剩余空间不足，请在 Mac 上清理磁盘", retryable=True)
@@ -119,6 +134,26 @@ class Runtime:
     reprint = reprint
     submit_batch = submit_batch
     submit_print = submit_print
+
+    def status(self) -> dict:
+        from . import __version__
+
+        free_bytes = shutil.disk_usage(self.store.directory).free
+        alive = {thread.name for thread in self.threads if thread.is_alive()}
+        return {
+            "version": __version__,
+            "transport": self.settings.transport,
+            "freeBytes": free_bytes,
+            "storageLow": free_bytes < self.settings.min_free_bytes,
+            "workers": {
+                "print": "print-dispatch" in alive,
+                "documents": "document-conversion" in alive,
+                "maintenance": "asset-cleanup" in alive,
+            },
+            "printQueues": len(self.printing.list_printers()),
+            "mattingAvailable": matting_available(),
+            "deviceScanningAvailable": False,
+        }
 
     def diagnostics(self) -> dict:
         return {
@@ -131,11 +166,12 @@ class Runtime:
             "transport": self.settings.transport,
             "freeBytes": shutil.disk_usage(self.store.directory).free,
             "printWorker": self.threads[0].is_alive(),
+            "maintenanceMode": self.maintenance_mode(),
             "printers": self.printing.list_printers(),
             "libreOfficePresent": bool(shutil.which("soffice") or Path(
                 "/Applications/LibreOffice.app/Contents/MacOS/soffice",
             ).is_file()),
             "conversionMimeTypes": sorted(mime for mime in CONVERTIBLE_MIMES if conversion_available(mime)),
-            "model": "P0_DEFERRED",
+            "model": "AVAILABLE" if matting_available() else "NOT_CONFIGURED",
             "scanner": "P0_S_NOT_VERIFIED",
         }
