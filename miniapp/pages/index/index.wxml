@@ -78,7 +78,7 @@
         <button class="source" bindtap="selectChatFile" disabled="{{transferBusy || pairingBusy}}">
           <view class="file-symbol" aria-hidden="true"><view></view><view></view></view>
           <text>聊天文件</text>
-          <text class="source-detail">PDF、JPG、PNG、WebP</text>
+          <text class="source-detail">PDF、TXT、图片；Office 需 Hub 支持</text>
         </button>
         <button class="source" bindtap="selectPhoto" disabled="{{transferBusy || pairingBusy}}">
           <view class="image-symbol" aria-hidden="true"><view></view></view>
@@ -110,19 +110,24 @@
       <view wx:if="{{asset}}" class="file-detail">
         <view class="file-meta">
           <text class="file-name">{{asset.name}}</text>
-          <text class="helper">已上传{{asset.pageCount ? ' · ' + asset.pageCount + ' 页' : ''}}{{assetSensitive ? ' · 敏感' : ''}}</text>
+          <text class="helper">{{convertedPdf ? '已转换 · ' + convertedPdf.pageCount + ' 页' : '已上传' + (asset.pageCount ? ' · ' + asset.pageCount + ' 页' : '')}}{{assetSensitive ? ' · 敏感' : ''}}</text>
         </view>
-        <view class="actions">
+        <text wx:if="{{convertedPdf && convertedPdf.warning}}" class="notice">{{convertedPdf.warning}}</text>
+        <view wx:if="{{asset.pageCount === 0 && !convertedPdf}}" class="actions">
+          <button wx:if="{{!transferBusy}}" class="button secondary grow" bindtap="startConversion" disabled="{{pairingBusy}}">转换为 PDF</button>
+          <button wx:elif="{{conversionCanCancel}}" class="button secondary" bindtap="cancelConversion" disabled="{{conversionCancelling}}">取消转换</button>
+        </view>
+        <view wx:else class="actions">
           <button class="button secondary grow" bindtap="openAsset" disabled="{{transferBusy || pairingBusy}}">预览</button>
-          <button wx:if="{{asset.mime === 'application/pdf'}}" class="button secondary" bindtap="downloadOriginal" disabled="{{transferBusy || pairingBusy}}">下载并打开 PDF</button>
+          <button wx:if="{{convertedPdf || asset.mime === 'application/pdf'}}" class="button secondary" bindtap="downloadSelectedAsset" disabled="{{transferBusy || pairingBusy}}">下载并打开 PDF</button>
           <button wx:else class="button secondary" bindtap="savePhoto" disabled="{{transferBusy || pairingBusy}}">保存到相册</button>
         </view>
         <view wx:if="{{previewPath}}" class="preview">
           <image class="preview-image" src="{{previewPath}}" mode="widthFix" lazy-load bindtap="viewPageImage" aria-label="放大文件预览" />
-          <view class="pager" wx:if="{{asset.pageCount > 1}}">
+          <view class="pager" wx:if="{{(convertedPdf ? convertedPdf.pageCount : asset.pageCount) > 1}}">
             <button class="button secondary" bindtap="previousPage" disabled="{{transferBusy || pairingBusy || assetPage <= 1}}">上一页</button>
-            <text class="helper">{{assetPage}} / {{asset.pageCount}}</text>
-            <button class="button secondary" bindtap="nextPage" disabled="{{transferBusy || pairingBusy || assetPage >= asset.pageCount}}">下一页</button>
+            <text class="helper">{{assetPage}} / {{convertedPdf ? convertedPdf.pageCount : asset.pageCount}}</text>
+            <button class="button secondary" bindtap="nextPage" disabled="{{transferBusy || pairingBusy || assetPage >= (convertedPdf ? convertedPdf.pageCount : asset.pageCount)}}">下一页</button>
           </view>
         </view>
       </view>
@@ -179,7 +184,7 @@
         </view>
       </block>
 
-      <view wx:elif="{{asset}}" class="file-detail print-form">
+      <view wx:elif="{{asset && (asset.pageCount !== 0 || convertedPdf)}}" class="file-detail print-form">
         <label class="field">
           <text class="field-label">输出到</text>
           <picker aria-label="输出到" range="{{printerOptions}}" value="{{printerIndex}}" bindchange="selectPrinter" disabled="{{printBusy || pairingBusy}}">
@@ -218,7 +223,7 @@
         </view>
         <button class="button primary full" bindtap="producePreview" disabled="{{printBusy || pairingBusy || (printerIndex > 0 && (!comboOptions.length || comboIndex < 0))}}">{{printBusy ? '正在准备' : '生成打印预览'}}</button>
       </view>
-      <text wx:else class="helper section-note">上传一份文件后，可生成打印就绪预览并导出 PDF。</text>
+      <text wx:else class="helper section-note">{{asset ? '文件转换完成后，可生成打印就绪预览并导出 PDF。' : '上传一份文件后，可生成打印就绪预览并导出 PDF。'}}</text>
     </block>
     <text wx:if="{{printMessage}}" class="notice" aria-live="polite">{{printMessage}}</text>
   </view>

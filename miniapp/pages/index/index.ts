@@ -1,5 +1,5 @@
 import { Companion, confirm, forgetCompanion, getCompanion, normalizeAddress, readPairCode, saveCompanion, validateCode } from '../../services/connection'
-import { Asset, Capability, HubIdentity, PairClaim, PairSession, PrintJob, PrintPreview, Printer, PrintSpec, VerifiedSpec } from '../../services/contracts'
+import { Asset, Capability, ConversionTask, HubIdentity, PairClaim, PairSession, PrintJob, PrintPreview, Printer, PrintSpec, VerifiedSpec } from '../../services/contracts'
 import { ChosenFile, fromNetworkFailure, HubError, LocalTransport, messageFrom } from '../../services/transport'
 
 interface PairAttempt extends PairSession {
@@ -16,6 +16,20 @@ interface SavedPrint {
   summary: string
   key?: string
   jobId?: string
+}
+
+interface ConvertedPdf {
+  assetId: string
+  mime: 'application/pdf'
+  pageCount: number
+  warning: string
+}
+
+interface PendingConversion {
+  taskId: string
+  headers?: Record<string, string>
+  revision: number
+  polling: boolean
 }
 
 const defaultSpec: VerifiedSpec = {
@@ -62,6 +76,9 @@ let pairEpoch = 0
 let pairPollBusy = false
 let pairTimer: ReturnType<typeof setTimeout> | undefined
 let jobTimer: ReturnType<typeof setTimeout> | undefined
+let conversionTimer: ReturnType<typeof setTimeout> | undefined
+let pendingConversion: PendingConversion | undefined
+let conversionEpoch = 0
 let uploadTask: WechatMiniprogram.UploadTask | undefined
 let visible = false
 let chosen: ChosenFile | undefined
@@ -78,6 +95,17 @@ function clearPairTimer(): void {
 function clearJobTimer(): void {
   if (jobTimer !== undefined) clearTimeout(jobTimer)
   jobTimer = undefined
+}
+
+function clearConversionTimer(): void {
+  if (conversionTimer !== undefined) clearTimeout(conversionTimer)
+  conversionTimer = undefined
+}
+
+function clearConversion(): void {
+  conversionEpoch++
+  pendingConversion = undefined
+  clearConversionTimer()
 }
 
 function requireTransport(): LocalTransport {
@@ -142,6 +170,8 @@ function formatWarnings(warnings: PrintPreview['warnings']): string {
     BORDERLESS_DRIVER_EXPANSION: '无边距打印时驱动可能放大图像并裁切边缘。',
     DUPLEX_COPY_SEPARATOR: '逐份双面打印时，份与份之间已补入空白面。',
     PDF_SIGNATURE_MAY_CHANGE: '派生 PDF 可能导致原电子签名失效。',
+    FONT_MISSING: 'Mac 缺少部分字体。请核对转换后的排版。',
+    TXT_CJK_FONT_SUBSTITUTION: '转换时使用了替代中文字体，请核对 PDF 排版。',
   }
   return warnings.map((warning) => typeof warning === 'string'
     ? (descriptions[warning] ?? warning)
@@ -171,11 +201,14 @@ Page({
     passwordRequired: false,
     password: '',
     asset: null as Asset | null,
+    convertedPdf: null as ConvertedPdf | null,
     assetSensitive: false,
     transferMessage: '',
     transferBusy: false,
     uploading: false,
     uploadProgress: 0,
+    conversionCanCancel: false,
+    conversionCancelling: false,
     previewPath: '',
     assetPage: 1,
     printers: [] as { id: string; name: string; status: string; verified: boolean }[],
@@ -220,12 +253,14 @@ Page({
     visible = true
     if (session) void this.pollPair()
     else if (companion) void this.refreshConnection()
+    if (pendingConversion) void this.refreshConversion()
   },
 
   onHide() {
     visible = false
     clearPairTimer()
     clearJobTimer()
+    clearConversionTimer()
   },
 
   onUnload() {
@@ -234,6 +269,7 @@ Page({
     session = undefined
     clearPairTimer()
     clearJobTimer()
+    clearConversion()
     uploadTask?.abort()
   },
 
@@ -385,12 +421,14 @@ Page({
       companion = device
       chosen = undefined
       printerList = []
+      clearConversion()
       this.resetPrint()
       this.finishPair('')
       this.setData({
         showManual: false,
         connectionStatus: 'unpaired',
         asset: null,
+        convertedPdf: null,
         previewPath: '',
         fileName: '',
         fileSize: '',
@@ -514,6 +552,7 @@ Page({
     companion = undefined
     printerList = []
     chosen = undefined
+    clearConversion()
     this.finishPair(message)
     this.resetPrint()
     this.setData({
@@ -529,6 +568,10 @@ Page({
       comboIndex: 0,
       hasPrinter: false,
       asset: null,
+      convertedPdf: null,
+      transferBusy: false,
+      conversionCanCancel: false,
+      conversionCancelling: false,
       previewPath: '',
       fileName: '',
       fileSize: '',
@@ -583,12 +626,13 @@ Page({
   setChosen(file: ChosenFile) {
     chosen = undefined
     this.setData({ fileName: '', fileSize: '', password: '', passwordRequired: false })
-    if (!/\.(pdf|jpe?g|png|webp)$/i.test(file.name)) {
-      this.setData({ transferMessage: '此阶段支持 PDF、JPG、PNG、WebP。请将文件另存为支持的格式后重选。' })
+    if (!/\.(pdf|jpe?g|png|webp|docx?|xlsx?|pptx?|txt)$/i.test(file.name)) {
+      this.setData({ transferMessage: '请选择 PDF、Word、Excel、PPT、TXT、JPG、PNG 或 WebP 文件。' })
       return
     }
-    if (file.size > 50 * 1024 * 1024) {
-      this.setData({ transferMessage: '文件超过 50 MB，请选择较小的文件。' })
+    const limitMiB = /\.txt$/i.test(file.name) ? 8 : 50
+    if (file.size > limitMiB * 1024 * 1024) {
+      this.setData({ transferMessage: `文件超过 ${limitMiB} MiB，请选择较小的文件。` })
       return
     }
     chosen = file
@@ -622,6 +666,7 @@ Page({
       return
     }
     const device = companion
+    let needsConversion = false
     this.setData({ transferBusy: true, transferMessage: '', uploadProgress: 0, password: '' })
     try {
       if (!await this.allowSensitive(sensitive, '上传') || companion !== device) return
@@ -636,12 +681,14 @@ Page({
       const asset = await transfer.result
       if (companion !== device) return
       chosen = undefined
+      needsConversion = asset.pageCount === 0
       this.setData({
         fileName: '',
         fileSize: '',
         sensitive: false,
         passwordRequired: false,
         asset,
+        convertedPdf: null,
         assetSensitive: sensitive,
         assetPage: 1,
         previewPath: '',
@@ -657,25 +704,142 @@ Page({
       uploadTask = undefined
       this.setData({ transferBusy: false, uploading: false })
     }
+    if (needsConversion) await this.startConversion()
   },
 
   abortUpload() {
     uploadTask?.abort()
   },
 
-  async openAsset() {
+  async startConversion() {
     const asset = this.data.asset
-    if (!asset || this.data.transferBusy) return
+    if (!asset || asset.pageCount !== 0 || this.data.convertedPdf || this.data.transferBusy
+      || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
+    const epoch = ++conversionEpoch
+    const sensitive = this.data.assetSensitive
+    const headers = sensitive && this.data.isHttp ? { 'X-PrintStudio-Allow-Cleartext': 'once' } : undefined
+    this.setData({ transferBusy: true, transferMessage: '准备转换为 PDF…' })
+    try {
+      const allowed = await this.allowSensitive(sensitive, '转换')
+      if (epoch !== conversionEpoch) return
+      if (!allowed) {
+        this.setData({ transferMessage: '文件已上传，可稍后转换。' })
+        return
+      }
+      const task = await requireTransport().request<ConversionTask>('/conversions', { assetId: asset.assetId }, headers)
+      if (epoch !== conversionEpoch) return
+      pendingConversion = { taskId: task.taskId, headers, revision: 0, polling: false }
+      this.setConversionTask(task)
+      this.scheduleConversionRefresh()
+    } catch (error) {
+      if (epoch === conversionEpoch) this.setData({ transferMessage: messageFrom(error) })
+    } finally {
+      if (epoch === conversionEpoch && !pendingConversion) this.setData({ transferBusy: false })
+    }
+  },
+
+  scheduleConversionRefresh() {
+    clearConversionTimer()
+    if (visible && pendingConversion && !this.data.conversionCancelling) {
+      conversionTimer = setTimeout(() => void this.refreshConversion(), 1800)
+    }
+  },
+
+  async refreshConversion() {
+    const current = pendingConversion
+    if (!visible || !current || current.polling || this.data.conversionCancelling) return
+    clearConversionTimer()
+    current.polling = true
+    const { revision } = current
+    try {
+      const path = `/tasks/${encodeURIComponent(current.taskId)}`
+      const task = await requireTransport().request<ConversionTask>(path, undefined, current.headers)
+      if (pendingConversion === current && current.revision === revision) this.setConversionTask(task)
+    } catch (error) {
+      if (pendingConversion !== current || current.revision !== revision) return
+      if (error instanceof HubError && error.status === 401) {
+        this.forgetDevice('设备授权已失效。请重新配对。')
+      } else if (error instanceof HubError && error.status >= 400 && error.status < 500 && error.status !== 429) {
+        this.finishConversion(messageFrom(error))
+      } else {
+        this.setData({ transferMessage: `暂时无法查询转换进度。将自动重试。 ${messageFrom(error)}` })
+      }
+    } finally {
+      current.polling = false
+      if (pendingConversion === current) this.scheduleConversionRefresh()
+    }
+  },
+
+  setConversionTask(task: ConversionTask) {
+    if (task.state === 'Queued' || task.state === 'Running') {
+      this.setData({
+        conversionCanCancel: !task.cancelRequested,
+        transferMessage: task.cancelRequested ? '正在取消转换…'
+          : task.state === 'Queued' ? '等待 Mac 转换为 PDF…' : 'Mac 正在转换为 PDF…',
+      })
+      return
+    }
+    if (task.state === 'Succeeded' && task.pdfAssetId && task.pageCount && task.pageCount > 0) {
+      this.setData({
+        convertedPdf: {
+          assetId: task.pdfAssetId,
+          mime: 'application/pdf',
+          pageCount: task.pageCount,
+          warning: formatWarnings(task.warnings ?? []),
+        },
+        assetPage: 1,
+      })
+      this.finishConversion('转换完成。可预览或下载 PDF。')
+    } else {
+      this.finishConversion(task.state === 'Cancelled' ? '已取消转换。'
+        : task.error?.message ?? '无法取得转换结果。请重试转换。')
+    }
+  },
+
+  finishConversion(message: string) {
+    clearConversion()
+    this.setData({ transferBusy: false, conversionCanCancel: false, conversionCancelling: false, transferMessage: message })
+  },
+
+  async cancelConversion() {
+    const current = pendingConversion
+    if (!current || !this.data.conversionCanCancel || this.data.conversionCancelling) return
+    this.setData({ conversionCancelling: true })
+    clearConversionTimer()
+    try {
+      if (current.headers && !await confirm(
+        '敏感文件明文传输',
+        '本次取消请求将通过当前可信局域网 HTTP 明文发送。',
+        '本次允许',
+      )) return
+      if (pendingConversion !== current) return
+      current.revision++
+      const path = `/tasks/${encodeURIComponent(current.taskId)}/cancel`
+      const task = await requireTransport().request<ConversionTask>(path, {}, current.headers)
+      if (pendingConversion === current) this.setConversionTask(task)
+    } catch (error) {
+      if (pendingConversion === current) this.setData({ transferMessage: messageFrom(error) })
+    } finally {
+      if (pendingConversion === current) {
+        this.setData({ conversionCancelling: false })
+        this.scheduleConversionRefresh()
+      }
+    }
+  },
+
+  async openAsset() {
+    const asset = this.data.convertedPdf ?? this.data.asset
+    if (!asset || asset.pageCount === 0 || this.data.transferBusy) return
     if (asset.mime === 'application/pdf' && (asset.pageCount ?? 0) > 0) {
       await this.loadAssetPage(this.data.assetPage)
       return
     }
-    await this.downloadOriginal()
+    await this.downloadSelectedAsset()
   },
 
-  async downloadOriginal() {
-    const asset = this.data.asset
-    if (!asset) return
+  async downloadSelectedAsset() {
+    const asset = this.data.convertedPdf ?? this.data.asset
+    if (!asset || asset.pageCount === 0) return
     await this.downloadAsset('/download', this.data.assetSensitive, '下载', (filePath) => {
       if (asset.mime === 'application/pdf') {
         wx.openDocument({
@@ -699,7 +863,7 @@ Page({
   },
 
   async loadAssetPage(page: number) {
-    const asset = this.data.asset
+    const asset = this.data.convertedPdf ?? this.data.asset
     if (!asset || page < 1 || page > (asset.pageCount ?? 1)) return
     await this.downloadAsset(`/pages/${page}?size=preview`, this.data.assetSensitive, '预览', (filePath) => {
       this.setData({ previewPath: filePath, assetPage: page, transferMessage: '' })
@@ -713,7 +877,7 @@ Page({
 
   async savePhoto() {
     const asset = this.data.asset
-    if (!asset || asset.mime === 'application/pdf') return
+    if (!asset || !asset.mime.startsWith('image/')) return
     await this.downloadAsset('/download', this.data.assetSensitive, '下载', (filePath) => {
       wx.saveImageToPhotosAlbum({
         filePath,
@@ -807,8 +971,8 @@ Page({
   },
 
   async producePreview() {
-    const asset = this.data.asset
-    if (!asset || this.data.printBusy || savedPrint) return
+    const asset = this.data.convertedPdf ?? this.data.asset
+    if (!asset || asset.pageCount === 0 || this.data.printBusy || savedPrint) return
     const printer = printerList[this.data.printerIndex - 1]
     const combination = combinations[this.data.comboIndex]
     const sensitive = this.data.assetSensitive

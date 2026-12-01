@@ -16,12 +16,14 @@ from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__
+from .documents.formats import SOURCE_MIMES
 from .errors import HubError
 from .printing import PrintError
 from .runtime import Runtime
 from .schemas import (
-    AssetResult, ClaimRequest, ClaimResult, ConfirmRequest, ErrorResult, HealthResult, Id,
-    PairRequest, PairResult, PreviewRequest, PreviewResult, PrintJobResult, Result, SubmitRequest,
+    AssetResult, ClaimRequest, ClaimResult, ConfirmRequest, ConversionRequest, ConversionTaskResult,
+    ErrorResult, HealthResult, Id, PairRequest, PairResult, PreviewRequest, PreviewResult,
+    PrintJobResult, Result, SubmitRequest,
 )
 from .settings import Settings
 from .store import ASSET_LIFETIME, now, timestamp
@@ -59,6 +61,11 @@ def forbid_cleartext(request: Request, sensitive: bool) -> None:
                 403, "INSECURE_TRANSPORT",
                 "敏感文件需要可信 HTTPS，或由用户明确授权本次家庭网络明文传输",
             )
+
+
+def require_previewable(mime: str) -> None:
+    if mime in SOURCE_MIMES.values():
+        raise HubError(409, "CONVERSION_REQUIRED", "请先将文档转换为 PDF，再预览或打印转换件")
 
 
 def peer_ip(request: Request) -> str:
@@ -194,6 +201,8 @@ def file_magic(header: bytes) -> str | None:
 def upload(runtime: Runtime, owner: str, file: UploadFile, name: str, sensitive: bool, password: str) -> dict:
     store = runtime.store
     documents = runtime.documents
+    suffix = Path(name).suffix.lower()
+    source_only = suffix in SOURCE_MIMES
     source = documents.temporary()
     canonical = documents.temporary()
     size = 0
@@ -208,20 +217,25 @@ def upload(runtime: Runtime, owner: str, file: UploadFile, name: str, sensitive:
                     raise HubError(413, "FILE_TOO_LARGE", "文件超过 50 MiB 限制")
                 hash_.update(chunk)
                 destination.write(chunk)
-        with source.open("rb") as original:
-            mime = file_magic(original.read(16))
-        if not mime or UPLOAD_MIMES.get(Path(name).suffix.lower()) != mime:
-            raise HubError(422, "UNSUPPORTED_FILE", "请选择有效的 PDF、JPG、PNG 或 WebP 文件")
-        if mime == PDF:
-            info = documents.call(
-                "canonicalize_pdf", source, canonical, password=password, maxPages=runtime.settings.max_pages,
-            )
+        if source_only:
+            mime = documents.call("inspect_source", source, filename=name)["mime"]
+            page_count = 0
+            warnings = []
         else:
-            info = documents.call(
-                "canonicalize_image", source, canonical, maxPixels=runtime.settings.max_pixels,
-            )
-        page_count = info["pageCount"]
-        warnings = info.get("warnings", [])
+            with source.open("rb") as original:
+                mime = file_magic(original.read(16))
+            if not mime or UPLOAD_MIMES.get(suffix) != mime:
+                raise HubError(422, "UNSUPPORTED_FILE", "请选择有效的 PDF、JPG、PNG、WebP、Office 或 TXT 文件")
+            if mime == PDF:
+                info = documents.call(
+                    "canonicalize_pdf", source, canonical, password=password, maxPages=runtime.settings.max_pages,
+                )
+            else:
+                info = documents.call(
+                    "canonicalize_image", source, canonical, maxPixels=runtime.settings.max_pixels,
+                )
+            page_count = info["pageCount"]
+            warnings = info.get("warnings", [])
         expires = now() + ASSET_LIFETIME
         with store.write() as db:
             asset_id = store.save_asset(
@@ -229,11 +243,12 @@ def upload(runtime: Runtime, owner: str, file: UploadFile, name: str, sensitive:
                 page_count=page_count, warnings=warnings, expires=expires, sha256=hash_.hexdigest(),
             )
             created.append(asset_id)
-            created.append(store.save_asset(
-                db, owner, canonical, name=Path(name).stem + ".pdf", mime=PDF, kind="canonical",
-                sensitive=sensitive, page_count=page_count, warnings=warnings, parent=asset_id,
-                expires=expires,
-            ))
+            if not source_only:
+                created.append(store.save_asset(
+                    db, owner, canonical, name=Path(name).stem + ".pdf", mime=PDF, kind="canonical",
+                    sensitive=sensitive, page_count=page_count, warnings=warnings, parent=asset_id,
+                    expires=expires,
+                ))
         return {
             "assetId": asset_id, "name": name, "sha256": hash_.hexdigest(), "size": size, "mime": mime,
             "pageCount": page_count, "warnings": warnings,
@@ -305,16 +320,43 @@ def create_public(runtime: Runtime) -> FastAPI:
             password = form.get("password", "")
             if not isinstance(name, str) or not isinstance(password, str) or len(password) > 256:
                 raise HubError(422, "INVALID_UPLOAD", "文件名或 PDF 密码有误")
+            name = file_name(name)
             if password:
+                if Path(name).suffix.lower() in SOURCE_MIMES:
+                    raise HubError(422, "INVALID_UPLOAD", "仅 PDF 文件支持提交打开密码")
                 forbid_cleartext(request, True)
                 sensitive = True
-            data = await run_in_threadpool(upload, runtime, owner, file, file_name(name), sensitive, password)
+            data = await run_in_threadpool(upload, runtime, owner, file, name, sensitive, password)
             return ok(request, data)
+
+    @app.post(API + "/conversions", status_code=202, response_model=Result[ConversionTaskResult],
+              response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422, 429, 503))
+    def convert(request: Request, body: ConversionRequest, owner: Annotated[str, Depends(device)]):
+        """Queue a source document for conversion to a PDF asset."""
+        asset = store.asset(owner, body.assetId)
+        forbid_cleartext(request, bool(asset["sensitive"]))
+        return ok(request, runtime.conversions.submit(owner, body.assetId))
+
+    @app.get(API + "/tasks/{task_id}", response_model=Result[ConversionTaskResult],
+             response_model_exclude_none=True, responses=errors(401, 403, 404, 410, 422))
+    def task(request: Request, task_id: Id, owner: Annotated[str, Depends(device)]):
+        """Fetch conversion progress or the resulting PDF asset."""
+        asset = runtime.conversions.source(owner, task_id)
+        forbid_cleartext(request, bool(asset["sensitive"]))
+        return ok(request, runtime.conversions.get(owner, task_id))
+
+    @app.post(API + "/tasks/{task_id}/cancel", response_model=Result[ConversionTaskResult],
+              response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422))
+    def cancel_task(request: Request, task_id: Id, owner: Annotated[str, Depends(device)]):
+        """Request cancellation and return the current conversion state."""
+        asset = runtime.conversions.source(owner, task_id)
+        forbid_cleartext(request, bool(asset["sensitive"]))
+        return ok(request, runtime.conversions.cancel(owner, task_id))
 
     @app.get(API + "/assets/{asset_id}/download", response_class=FileResponse, responses={
         200: {"description": "Original or derived file", "content": {
             mime: {"schema": {"type": "string", "format": "binary"}}
-            for mime in sorted(set(UPLOAD_MIMES.values()))
+            for mime in sorted(set(UPLOAD_MIMES.values()) | set(SOURCE_MIMES.values()))
         }},
         **errors(401, 403, 404, 410, 422),
     })
@@ -326,7 +368,7 @@ def create_public(runtime: Runtime) -> FastAPI:
     @app.get(API + "/assets/{asset_id}/pages/{page}", responses={
         200: {"content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
               "description": "PNG"},
-        **errors(401, 403, 404, 410, 422, 503),
+        **errors(401, 403, 404, 409, 410, 422, 503),
     }, response_class=Response)
     def render(
         request: Request, asset_id: Id, page: int, owner: Annotated[str, Depends(device)],
@@ -334,6 +376,7 @@ def create_public(runtime: Runtime) -> FastAPI:
     ):
         asset = store.asset(owner, asset_id)
         forbid_cleartext(request, bool(asset["sensitive"]))
+        require_previewable(asset["mime"])
         if page < 1 or page > asset["page_count"]:
             raise HubError(404, "PAGE_OUT_OF_RANGE", "页码超出文件范围")
         pdf_id = store.pdf_id(owner, asset)
@@ -352,6 +395,7 @@ def create_public(runtime: Runtime) -> FastAPI:
     def preview(request: Request, body: PreviewRequest, owner: Annotated[str, Depends(device)]):
         asset = store.asset(owner, body.assetId)
         forbid_cleartext(request, bool(asset["sensitive"]))
+        require_previewable(asset["mime"])
         spec = body.spec.model_dump(mode="json")
         cap_version = "pdf-export"
         if body.spec.printerId:

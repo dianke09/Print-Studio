@@ -9,6 +9,8 @@ import shutil
 from threading import Event, Lock, Thread
 import time
 
+from .conversions import CONVERTIBLE_MIMES, ConversionService
+from .documents.conversion import conversion_available
 from .documents_bridge import DocumentWorker
 from .errors import HubError
 from .printing import PrintService
@@ -44,6 +46,7 @@ class Runtime:
         self.settings = settings
         self.store = Store(settings.data_dir)
         self.documents = DocumentWorker(self.store.temporary)
+        self.conversions = ConversionService(self.store, self.documents, settings, self.check_disk)
         self.print_adapter = print_adapter
         self.limiter = AttemptLimiter()
         self.stop = Event()
@@ -59,6 +62,7 @@ class Runtime:
             fcntl.flock(self.instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             locked = True
             self.store.initialize()
+            self.conversions.recover()
             self.hub_id = self.store.hub_id
             profile = self.settings.profile or self.store.directory / "capability-profile.json"
             self.printing = PrintService(self.store.database, profile, adapter=self.print_adapter)
@@ -66,6 +70,7 @@ class Runtime:
             self.threads = [
                 Thread(target=self.printing.run, args=(self.stop,), name="print-dispatch", daemon=True),
                 Thread(target=self._maintenance, name="asset-cleanup", daemon=True),
+                Thread(target=self.conversions.run, args=(self.stop,), name="document-conversion", daemon=True),
             ]
             for thread in self.threads:
                 thread.start()
@@ -117,6 +122,7 @@ class Runtime:
             "libreOfficePresent": bool(shutil.which("soffice") or Path(
                 "/Applications/LibreOffice.app/Contents/MacOS/soffice",
             ).is_file()),
+            "conversionMimeTypes": sorted(mime for mime in CONVERTIBLE_MIMES if conversion_available(mime)),
             "model": "P0_DEFERRED",
             "scanner": "P0_S_NOT_VERIFIED",
         }

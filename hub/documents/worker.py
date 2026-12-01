@@ -22,6 +22,8 @@ from . import (
     inspect_pdf,
     render_pdf_page,
 )
+from .conversion import convert_document
+from .formats import inspect_source
 
 
 _MAX_OUTPUT_BYTES = 256 * 1024 * 1024
@@ -68,6 +70,12 @@ def _process(request: dict) -> dict:
         return canonicalize_pdf(source, destination, password=password, max_pages=max_pages).payload()
     if action == "canonicalize_image":
         return canonicalize_image(source, destination, max_pixels=request.get("maxPixels", 40_000_000)).payload()
+    if action == "inspect_source":
+        return {"mime": inspect_source(source, request["filename"])}
+    if action == "convert_document":
+        return convert_document(
+            source, destination, request["mime"], max_pages=max_pages,
+        ).payload()
     if action == "render_pdf_page":
         destination.write_bytes(render_pdf_page(source, request["page"], max_edge=request.get("maxEdge", 360)))
         return {}

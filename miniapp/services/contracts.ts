@@ -67,6 +67,16 @@ export interface Asset {
   pageCount?: number
 }
 
+export interface ConversionTask {
+  taskId: string
+  state: 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'
+  pdfAssetId?: string
+  pageCount?: number
+  warnings?: string[]
+  cancelRequested?: boolean
+  error?: { code: string; message: string; retryable: boolean; details?: unknown } | null
+}
+
 export interface PrintPreview {
   previewId: string
   readyAssetId: string

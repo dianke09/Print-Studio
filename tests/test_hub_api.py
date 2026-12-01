@@ -13,6 +13,7 @@ from hub.main import create_admin, create_public
 from hub.printing import MockPrinterAdapter, mock_capability_profile
 from hub.runtime import Runtime
 from hub.settings import Settings
+from hub.store import Store
 
 PREFIX = "/api/v1"
 ADMIN = PREFIX + "/admin"
@@ -191,3 +192,99 @@ def test_lan_boundary_and_request_size(tmp_path):
         replace(settings, allow_http=False)
     with pytest.raises(ValueError):
         replace(settings, lan_host="0.0.0.0", lan_cidr="0.0.0.0/0")
+
+
+def wait_for_conversion(public, task_id, headers, *states):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        response = public.get(PREFIX + f"/tasks/{task_id}", headers=headers)
+        assert response.status_code == 200, response.json()
+        result = response.json()["data"]
+        if result["state"] in states:
+            return result
+        time.sleep(0.05)
+    pytest.fail(f"Conversion did not reach {states}: {result['state']}")
+
+
+def test_text_conversion_produces_owned_printable_pdf(apps):
+    _, public, admin, auth = apps
+    owner = bearer(pair_device(public, admin, auth)["token"])
+    other = bearer(pair_device(public, admin, auth, "另一台设备")["token"])
+    consent = {**owner, "X-PrintStudio-Allow-Cleartext": "once"}
+    content = "Print Studio: draft\nA second line.\n".encode()
+    upload = public.post(
+        PREFIX + "/assets", headers={**consent, "X-PrintStudio-Sensitive": "true"},
+        files={"file": ("note.txt", content, "application/octet-stream")},
+    )
+    assert upload.status_code == 201, upload.json()
+    asset = upload.json()["data"]
+    assert (asset["mime"], asset["pageCount"]) == ("text/plain", 0)
+    payload = {"assetId": asset["assetId"]}
+    assert public.post(PREFIX + "/print-previews", headers=consent, json={**payload, "spec": {}}).status_code == 409
+    assert public.post(PREFIX + "/conversions", headers=owner, json=payload).status_code == 403
+    assert public.post(PREFIX + "/conversions", headers=other, json=payload).status_code == 404
+
+    submitted = public.post(PREFIX + "/conversions", headers=consent, json=payload)
+    assert submitted.status_code == 202, submitted.json()
+    task_id = submitted.json()["data"]["taskId"]
+    assert public.get(PREFIX + f"/tasks/{task_id}", headers=owner).status_code == 403
+    assert public.get(PREFIX + f"/tasks/{task_id}", headers=other).status_code == 404
+    assert public.post(PREFIX + f"/tasks/{task_id}/cancel", headers=other).status_code == 404
+    task = wait_for_conversion(public, task_id, consent, "Succeeded", "Failed")
+    assert task["state"] == "Succeeded", task
+    assert task["pageCount"] == 1
+    repeat = public.post(PREFIX + "/conversions", headers=consent, json=payload)
+    assert repeat.json()["data"]["taskId"] == task_id
+
+    download = PREFIX + f"/assets/{task['pdfAssetId']}/download"
+    assert public.get(download, headers=owner).status_code == 403
+    assert public.get(download, headers=other).status_code == 404
+    assert public.get(download, headers=consent).content.startswith(b"%PDF")
+    preview = public.post(
+        PREFIX + "/print-previews", headers=consent, json={"assetId": task["pdfAssetId"], "spec": {}},
+    )
+    assert preview.status_code == 201, preview.json()
+    assert preview.json()["data"]["outputSides"] == 1
+
+
+def test_running_conversion_cancel_and_retry(apps):
+    runtime, public, admin, auth = apps
+    owner = bearer(pair_device(public, admin, auth)["token"])
+    asset_id = public.post(
+        PREFIX + "/assets", headers=owner, files={"file": ("note.txt", b"Print Studio")},
+    ).json()["data"]["assetId"]
+
+    def submit():
+        response = public.post(PREFIX + "/conversions", headers=owner, json={"assetId": asset_id})
+        assert response.status_code == 202, response.json()
+        return response.json()["data"]["taskId"]
+
+    runtime.documents.slot.acquire()
+    try:
+        task_id = submit()
+        wait_for_conversion(public, task_id, owner, "Running")
+        cancellation = public.post(PREFIX + f"/tasks/{task_id}/cancel", headers=owner)
+        assert cancellation.status_code == 200
+        assert cancellation.json()["data"]["cancelRequested"]
+        task = wait_for_conversion(public, task_id, owner, "Cancelled")
+        assert "pdfAssetId" not in task
+    finally:
+        runtime.documents.slot.release()
+    next_task = submit()
+    assert next_task != task_id
+    result = wait_for_conversion(public, next_task, owner, "Succeeded", "Failed")
+    assert result["state"] == "Succeeded", result
+
+
+def test_conversion_migration_preserves_p0_database(tmp_path):
+    store = Store(tmp_path)
+    initial_schema = Path(__file__).resolve().parents[1] / "hub" / "migrations" / "001.sql"
+    with store.connection() as db:
+        db.executescript(initial_schema.read_text())
+        db.execute("INSERT INTO settings VALUES ('hub_id', ?)", ("a" * 32,))
+    store.initialize()
+    store.initialize()
+    assert store.hub_id == "a" * 32
+    with store.connection() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM conversion_tasks").fetchone()[0] == 0

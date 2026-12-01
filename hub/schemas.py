@@ -53,6 +53,10 @@ class PreviewRequest(Input):
     spec: PrintSpec
 
 
+class ConversionRequest(Input):
+    assetId: Id
+
+
 class SubmitRequest(Input):
     previewId: Id
     mediaConfirmed: bool = False
@@ -103,8 +107,18 @@ class AssetResult(BaseModel):
     sha256: str
     size: int
     mime: str
-    pageCount: int
+    pageCount: int = Field(description="Zero for an original source document that requires conversion.")
     warnings: list[str]
+
+
+class ConversionTaskResult(BaseModel):
+    taskId: Id
+    state: Literal["Queued", "Running", "Succeeded", "Failed", "Cancelled"]
+    cancelRequested: bool
+    pdfAssetId: Id | None = None
+    pageCount: int | None = None
+    warnings: list[str] | None = None
+    error: ErrorDetail | None = None
 
 
 class PreviewResult(BaseModel):

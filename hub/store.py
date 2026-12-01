@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 from uuid import uuid4
@@ -15,6 +16,8 @@ from .errors import HubError
 
 UUID_HEX = re.compile(r"[0-9a-f]{32}")
 ASSET_LIFETIME = 24 * 60 * 60
+SCHEMA_VERSION = 2
+CONVERSION_TEMP_PREFIX = "conversion-"
 
 
 def now() -> int:
@@ -49,10 +52,10 @@ class Store:
         with self.connection() as db:
             db.execute("PRAGMA journal_mode = WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 1:
+            if version > SCHEMA_VERSION:
                 raise RuntimeError("数据库来自更高版本，请用对应版本启动")
-            if version < 1:
-                migration = Path(__file__).with_name("migrations") / "001.sql"
+            for next_version in range(version + 1, SCHEMA_VERSION + 1):
+                migration = Path(__file__).with_name("migrations") / f"{next_version:03}.sql"
                 db.executescript("BEGIN IMMEDIATE;\n" + migration.read_text() + "\nCOMMIT;")
         self.database.chmod(0o600)
         with self.write() as db:
@@ -245,8 +248,10 @@ class Store:
     def cleanup(self, *, startup: bool = False) -> None:
         if startup:
             for path in self.temporary.iterdir():
-                if path.is_file():
+                if path.is_symlink() or path.is_file():
                     path.unlink(missing_ok=True)
+                elif path.is_dir() and path.name.startswith(CONVERSION_TEMP_PREFIX):
+                    shutil.rmtree(path)
         current = now()
         with self.write() as db:
             db.execute("DELETE FROM pair_codes WHERE expires_at<=?", (current,))
@@ -255,7 +260,9 @@ class Store:
             for kind in ("ready", "canonical", "original"):
                 db.execute(
                     """DELETE FROM assets WHERE kind=? AND expires_at<=?
-                    AND NOT EXISTS (SELECT 1 FROM assets AS child WHERE child.parent_id=assets.id)""",
+                    AND NOT EXISTS (SELECT 1 FROM assets AS child WHERE child.parent_id=assets.id)
+                    AND NOT EXISTS (SELECT 1 FROM conversion_tasks
+                                    WHERE source_asset_id=assets.id AND state='Running')""",
                     (kind, current),
                 )
             # Runs under the same write lock as rename + insert.
