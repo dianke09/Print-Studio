@@ -1,0 +1,178 @@
+<view class="photo-workspace">
+  <view class="photo-header">
+    <text class="title">扫描与 PDF</text>
+    <text class="caption">把照片生成扫描 PDF，或在 Mac 上处理已有文档。</text>
+  </view>
+
+  <block wx:if="{{connected}}">
+    <view class="actions">
+      <button class="button grow {{mode === 'scan' ? 'primary' : 'secondary'}}" data-mode="scan" bindtap="chooseMode" disabled="{{busy}}">拍照扫描</button>
+      <button class="button grow {{mode === 'pdf' ? 'primary' : 'secondary'}}" data-mode="pdf" bindtap="chooseMode" disabled="{{busy}}">PDF 工具</button>
+    </view>
+
+    <view class="panel">
+      <view class="section-heading"><text class="section-title">{{mode === 'scan' ? '扫描原图' : '源文件'}}</text></view>
+      <label wx:if="{{mode === 'pdf'}}" class="field">
+        <text class="field-label">操作</text>
+        <picker range="{{actionLabels}}" value="{{actionIndex}}" bindchange="selectAction" disabled="{{busy}}" aria-label="PDF 操作">
+          <view class="input picker">{{actionLabels[actionIndex]}}</view>
+        </picker>
+      </label>
+      <text class="helper estimate">最多 {{maxFiles}} 个文件，每个最大 50 MB。文件作为敏感资料传送。</text>
+      <view wx:for="{{files}}" wx:key="id" class="source-row">
+        <view class="section-heading source-meta">
+          <image wx:if="{{source !== 'pdf'}}" class="source-thumbnail" mode="aspectFill" src="{{item.path}}" />
+          <text class="source-name">{{index + 1}}. {{item.name}}{{item.pageCount ? ' · ' + item.pageCount + ' 页' : ''}}</text>
+        </view>
+        <view class="actions file-actions">
+          <button wx:if="{{mode === 'scan'}}" class="button secondary" data-index="{{index}}" bindtap="openGuide" disabled="{{busy}}">四角与滤镜</button>
+          <button class="button secondary" data-index="{{index}}" data-direction="up" bindtap="changeFile" disabled="{{busy || index === 0}}">上移</button>
+          <button class="button secondary" data-index="{{index}}" data-direction="down" bindtap="changeFile" disabled="{{busy || index === files.length - 1}}">下移</button>
+          <button class="button secondary" data-index="{{index}}" data-direction="remove" bindtap="changeFile" disabled="{{busy}}">移除</button>
+        </view>
+      </view>
+      <view class="actions">
+        <button wx:if="{{source === 'pdf'}}" class="button secondary grow" bindtap="choosePdfs" disabled="{{busy || files.length >= maxFiles}}">从聊天选择 PDF</button>
+        <button wx:else class="button secondary grow" bindtap="chooseImages" disabled="{{busy || files.length >= maxFiles}}">拍照或从相册添加</button>
+        <button wx:if="{{source === 'pdf' && files.length && action !== 'merge'}}" class="button secondary" bindtap="inspectPages" disabled="{{busy}}">上传并读取页数</button>
+      </view>
+    </view>
+
+    <view wx:if="{{guide}}" class="panel">
+      <view class="section-heading">
+        <text class="section-title">编辑扫描页</text>
+        <button class="text-button" bindtap="closeGuide">收起</button>
+      </view>
+      <view class="scan-guide">
+        <image class="source-image" mode="widthFix" src="{{guide.path}}" aria-label="原图四角预览" />
+        <view class="guide-fill" style="clip-path: polygon({{guideShape}});" aria-hidden="true"></view>
+        <view wx:for="{{guide.corners}}" class="guide-point {{index === guideCorner ? 'point-active' : ''}}"
+          style="left: {{item[0] * 100}}%; top: {{item[1] * 100}}%;" aria-hidden="true">
+          {{index + 1}}
+        </view>
+      </view>
+      <view class="actions">
+        <button class="button secondary grow" bindtap="detectEdges" disabled="{{busy}}">自动检测边缘</button>
+        <button class="button secondary" bindtap="resetCorners" disabled="{{busy}}">使用全图</button>
+      </view>
+      <label class="field">
+        <text class="field-label">手动调整四角</text>
+        <picker range="{{cornerLabels}}" value="{{guideCorner}}" bindchange="chooseCorner" disabled="{{busy}}" aria-label="要调整的角">
+          <view class="input picker">{{guideCorner + 1}}. {{cornerLabels[guideCorner]}}</view>
+        </picker>
+      </label>
+      <text class="field-label">水平位置</text>
+      <slider min="{{0}}" max="{{100}}" value="{{guide.corners[guideCorner][0] * 100}}" show-value data-axis="0" bindchanging="editCorner" bindchange="editCorner" disabled="{{busy}}" aria-label="角的水平位置" />
+      <text class="field-label">垂直位置</text>
+      <slider min="{{0}}" max="{{100}}" value="{{guide.corners[guideCorner][1] * 100}}" show-value data-axis="1" bindchanging="editCorner" bindchange="editCorner" disabled="{{busy}}" aria-label="角的垂直位置" />
+      <view class="form-grid">
+        <label class="field">
+          <text class="field-label">滤镜</text>
+          <picker range="{{filterLabels}}" value="{{guide.filterIndex || 0}}" bindchange="chooseFilter" disabled="{{busy}}" aria-label="扫描滤镜">
+            <view class="input picker">{{filterLabels[guide.filterIndex || 0]}}</view>
+          </picker>
+        </label>
+        <view class="field">
+          <text class="field-label">输出角度 {{guide.rotation || 0}}°</text>
+          <button class="button secondary full rotate" bindtap="rotateGuide" disabled="{{busy}}">顺时针 90°</button>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{files.length}}" class="panel">
+      <view class="section-heading"><text class="section-title">{{mode === 'scan' ? '扫描输出' : actionLabels[actionIndex]}}</text></view>
+      <view wx:if="{{mode === 'scan' || action === 'images-to-pdf'}}" class="form-grid">
+        <label class="field">
+          <text class="field-label">纸型</text>
+          <picker range="{{paperLabels}}" value="{{paperIndex}}" data-field="paperIndex" bindchange="chooseOption" disabled="{{busy}}" aria-label="输出纸型">
+            <view class="input picker">{{paperLabels[paperIndex]}}</view>
+          </picker>
+        </label>
+        <label wx:if="{{mode === 'scan'}}" class="field">
+          <text class="field-label">分辨率</text>
+          <picker range="{{dpiLabels}}" value="{{dpiIndex}}" data-field="dpiIndex" bindchange="chooseOption" disabled="{{busy}}" aria-label="扫描 DPI">
+            <view class="input picker">{{dpiLabels[dpiIndex]}}</view>
+          </picker>
+        </label>
+        <block wx:if="{{mode === 'pdf'}}">
+          <label class="field">
+            <text class="field-label">图片适配</text>
+            <picker range="{{resizeLabels}}" value="{{resizeIndex}}" data-field="resizeIndex" bindchange="chooseOption" disabled="{{busy}}" aria-label="图片适配方式">
+              <view class="input picker">{{resizeLabels[resizeIndex]}}</view>
+            </picker>
+          </label>
+          <label class="field">
+            <text class="field-label">四边边距（mm）</text>
+            <input class="input" type="digit" value="{{margin}}" data-field="margin" bindinput="editText" disabled="{{busy}}" aria-label="四边边距毫米" />
+          </label>
+        </block>
+      </view>
+      <block wx:if="{{mode === 'pdf'}}">
+        <label wx:if="{{action === 'extract' || action === 'pdf-to-image'}}" class="field">
+          <text class="field-label">页码</text>
+          <input class="input" value="{{pages}}" maxlength="1024" placeholder="例如 1-3,5；留空处理全部页" data-field="pages" bindinput="editText" disabled="{{busy}}" aria-label="输出页码" />
+        </label>
+        <text wx:if="{{action === 'pdf-to-image'}}" class="helper estimate">每次最多输出 20 张图片。</text>
+        <label wx:if="{{action === 'split'}}" class="field">
+          <text class="field-label">每组页码</text>
+          <textarea class="input multiline-input" auto-height value="{{groups}}" maxlength="4096" placeholder="例如 1-2; 3-4" data-field="groups" bindinput="editText" disabled="{{busy}}" aria-label="拆分分组页码" />
+          <text class="helper estimate">以分号隔开每组。每组输出一个 PDF。</text>
+        </label>
+        <label wx:if="{{action === 'organize'}}" class="field">
+          <text class="field-label">新页序和角度</text>
+          <textarea class="input multiline-input" auto-height value="{{pageOrder}}" maxlength="4096" placeholder="例如 3,1@90,2" data-field="pageOrder" bindinput="editText" disabled="{{busy}}" aria-label="页面顺序和旋转角度" />
+          <text class="helper estimate">按新顺序填写要保留的页码。在页码后加 @90、@180 或 @270 可旋转该页。</text>
+        </label>
+        <view wx:if="{{action === 'pdf-to-image' || action === 'compress'}}" class="form-grid">
+          <label wx:if="{{action === 'pdf-to-image'}}" class="field">
+            <text class="field-label">输出格式</text>
+            <picker range="{{formatLabels}}" value="{{formatIndex}}" data-field="formatIndex" bindchange="chooseOption" disabled="{{busy}}" aria-label="图片格式">
+              <view class="input picker">{{formatLabels[formatIndex]}}</view>
+            </picker>
+          </label>
+          <label class="field">
+            <text class="field-label">DPI</text>
+            <input class="input" type="number" value="{{pdfDpi}}" data-field="pdfDpi" bindinput="editText" placeholder="{{action === 'compress' ? '默认 150' : '默认 144'}}" disabled="{{busy}}" aria-label="输出 DPI" />
+          </label>
+          <label wx:if="{{action === 'compress' || formatIndex === 1}}" class="field">
+            <text class="field-label">JPG 质量（1–95）</text>
+            <input class="input" type="number" value="{{quality}}" data-field="quality" bindinput="editText" disabled="{{busy}}" aria-label="JPG 压缩质量" />
+          </label>
+        </view>
+      </block>
+      <button class="button primary full" bindtap="submitTool" disabled="{{busy}}">{{mode === 'scan' ? '生成扫描 PDF' : actionLabels[actionIndex]}}</button>
+    </view>
+
+    <view wx:if="{{resultAssets.length}}" class="panel">
+      <view class="section-heading"><text class="section-title">输出文件</text></view>
+      <text wx:if="{{warnings}}" class="notice">{{warnings}}</text>
+      <view wx:for="{{resultAssets}}" wx:key="assetId" class="source-row">
+        <text class="field-label">{{index + 1}}. {{item.mime === 'application/pdf' ? 'PDF · ' + item.pageCount + ' 页' : '图片 · ' + item.widthPx + ' × ' + item.heightPx + ' px'}} · {{item.sizeLabel}}</text>
+        <view class="actions">
+          <button class="button secondary grow" data-index="{{index}}" data-action="preview" bindtap="openResult" disabled="{{busy}}">预览</button>
+          <button class="button secondary grow" data-index="{{index}}" data-action="export" bindtap="openResult" disabled="{{busy}}">{{item.mime === 'application/pdf' ? '打开并分享 PDF' : '保存到相册'}}</button>
+        </view>
+        <block wx:if="{{previewPath && previewId === item.assetId}}">
+          <image class="result-image" src="{{previewPath}}" mode="aspectFit" bindtap="zoomPreview" aria-label="放大输出预览" />
+          <view wx:if="{{previewCount > 1}}" class="actions">
+            <button class="button secondary" data-step="-1" bindtap="turnPreview" disabled="{{busy || previewPage <= 1}}">上一页</button>
+            <text class="helper pager-summary">{{previewPage}} / {{previewCount}}</text>
+            <button class="button secondary" data-step="1" bindtap="turnPreview" disabled="{{busy || previewPage >= previewCount}}">下一页</button>
+          </view>
+        </block>
+      </view>
+    </view>
+  </block>
+
+  <view wx:if="{{taskLabel || status || busy}}" class="activity" aria-live="polite">
+    <view class="activity-copy">
+      <text wx:if="{{taskLabel}}" class="activity-line">{{taskLabel}}</text>
+      <text wx:if="{{status}}" class="activity-line">{{status}}</text>
+      <text wx:if="{{busy && !taskLabel && !status}}" class="activity-line">正在处理…</text>
+      <progress wx:if="{{progress >= 0}}" percent="{{progress}}" activeColor="#7EC5A4" backgroundColor="#4B695C" stroke-width="5" show-info />
+    </view>
+    <button wx:if="{{progress >= 0}}" class="activity-button" bindtap="abortUpload">取消上传</button>
+    <button wx:elif="{{cancelable}}" class="activity-button" bindtap="cancel" disabled="{{cancelling}}">取消任务</button>
+    <button wx:elif="{{status && !busy}}" class="activity-button" bindtap="dismissStatus">关闭</button>
+  </view>
+</view>

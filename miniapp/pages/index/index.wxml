@@ -71,10 +71,13 @@
   </view>
 
   <view class="card">
-    <view class="card-heading"><text class="card-title">照片工作台</text></view>
-    <text class="helper">调整证件照和日常照片，导出单张照片或实际尺寸的相纸 PDF。</text>
-    <navigator wx:if="{{connectionStatus === 'online'}}" class="button secondary full" url="/pages/photo/index">编辑照片</navigator>
-    <text wx:else class="helper section-note">连接到 Mac 后可编辑照片。</text>
+    <view class="card-heading"><text class="card-title">工作台</text></view>
+    <view wx:if="{{connectionStatus === 'online'}}" class="actions">
+      <navigator class="button secondary grow" url="/pages/photo/index">编辑照片</navigator>
+      <navigator class="button secondary grow" url="/pages/tools/index">扫描与 PDF</navigator>
+      <navigator class="button secondary grow" url="/pages/library/index">文件与历史</navigator>
+    </view>
+    <text wx:else class="helper section-note">连接到 Mac 后可编辑照片、处理文档和查看文件。</text>
   </view>
 
   <view class="card">

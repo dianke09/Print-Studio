@@ -1,6 +1,6 @@
 # Print Studio · 轻印
 
-轻印是一套面向家庭的打印工作站。微信小程序通过家庭局域网访问 Mac 上的 Hub，由 Hub 使用 macOS 的 AirPrint 队列处理打印。目标设备为 Apple Silicon Mac Studio 和中国版 Brother DCP‑T735DW。当前源码包含 P0 可行性验证及 V0.1 文档转换开发。
+轻印是一套面向家庭的打印工作站。微信小程序通过家庭局域网访问 Mac 上的 Hub，由 Hub 使用 macOS 的 AirPrint 队列处理打印。目标设备为 Apple Silicon Mac Studio 和中国版 Brother DCP‑T735DW。当前源码包含文档打印、照片编辑和 V0.3 工具开发。
 
 项目提供原生微信小程序、FastAPI Hub、文件上传及 PDF 预览/导出、AirPrint 探测和 macOS 部署脚本。实际投递需录入实机通过的能力组合。自动化验证见 [P0 构建验证记录](docs/p0-build-report.md)，真机验证按 [P0 验收指南](docs/p0-acceptance.md)执行。
 
@@ -100,6 +100,14 @@ uv run --locked --extra matting python -m hub serve --data-dir ./data/p2-dev
   --matting-sha256 "$PRINT_STUDIO_MATTING_SHA256"
 ```
 
+### 拍照扫描、PDF 工具与文件空间
+
+在小程序首页打开「扫描与 PDF」。拍照或导入多张图片后，可调整页序和四角，选择原色、灰度、黑白或去阴影，然后导出 PDF。纸边无法可靠识别时，Hub 使用全图作为手调起点。
+
+PDF 工具支持合并、提取、分组拆分、页面重排与旋转、图片和 PDF 互转，以及压缩。压缩会优先处理大图并保留矢量内容。派生文件各自保存，可在「文件与历史」中打开、搜索、分类或收藏。收藏会延长文件及必要预览源件的保留期，取消收藏后恢复原有到期时间。
+
+通过「文件与历史」查看近期打印任务。重打会使用当前队列能力生成新预览，确认后创建新任务。批量打印先为所选文件按相同设置分别生成预览，再按选择顺序提交独立任务。队列能力未验证时可导出 PDF。
+
 ## 连接与打印排查
 
 | 现象 | 排查 |
@@ -128,4 +136,4 @@ uv run --locked --extra matting python -m hub serve --data-dir ./data/p2-dev
 
 备份会短时停止 Hub，并恢复之前的运行状态。需要切回仅本机访问时，从项目目录执行 `./deploy/install.sh --local-only`。备份中含本地私密资料和配置，应保存在可信位置。卸载保留用户数据与日志。
 
-文档打印流程无需加载模型。拍照扫描按后续里程碑推进。设备扫描先走 macOS 系统扫描后导入的路径，远程触发须通过独立的 P0-S 验收，设备发现与能力查询可用 [本机扫描仪检测工具](native/scan-helper/README.md)。变更与限制见 [变更记录](docs/CHANGELOG.md)。
+文档打印和拍照扫描流程无需加载模型。设备扫描先走 macOS 系统扫描后导入的路径，远程触发须通过独立的 P0-S 验收，设备发现与能力查询可用 [本机扫描仪检测工具](native/scan-helper/README.md)。变更与限制见 [变更记录](docs/CHANGELOG.md)。

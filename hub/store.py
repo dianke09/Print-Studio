@@ -16,7 +16,7 @@ from .errors import HubError
 
 UUID_HEX = re.compile(r"[0-9a-f]{32}")
 ASSET_LIFETIME = 24 * 60 * 60
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 CONVERSION_TEMP_PREFIX = "conversion-"
 
 
@@ -26,6 +26,10 @@ def now() -> int:
 
 def timestamp(value: int) -> str:
     return datetime.fromtimestamp(value, UTC).isoformat()
+
+
+def asset_expiry(asset: sqlite3.Row) -> int:
+    return now() + ASSET_LIFETIME if asset["retained"] else asset["expires_at"]
 
 
 def digest(value: str) -> str:
@@ -207,6 +211,7 @@ class Store:
         self, db, owner: str, source: Path, *, name: str, mime: str, kind: str,
         sensitive: bool, page_count: int | None, warnings: list[str],
         parent: str | None = None, expires: int | None = None, sha256: str | None = None,
+        library_kind: str | None = None,
     ) -> str:
         asset_id = uuid4().hex
         sha256 = sha256 or digest_file(source)
@@ -215,9 +220,13 @@ class Store:
         source.replace(destination)
         try:
             db.execute(
-                """INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO assets
+                   (id, owner_id, parent_id, sha256, name, mime, bytes, kind, sensitive,
+                    page_count, warnings_json, expires_at, created_at, library_kind)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (asset_id, owner, parent, sha256, name, mime, size, kind, int(sensitive),
-                 page_count, json.dumps(warnings, ensure_ascii=False), expires or now() + ASSET_LIFETIME),
+                 page_count, json.dumps(warnings, ensure_ascii=False), expires or now() + ASSET_LIFETIME, now(),
+                 library_kind or ("internal" if kind != "original" else "work" if parent else "original")),
             )
         except BaseException:
             destination.unlink(missing_ok=True)
@@ -226,10 +235,14 @@ class Store:
 
     def asset(self, owner: str, asset_id: str) -> sqlite3.Row:
         with self.connection() as db:
-            row = db.execute("SELECT * FROM assets WHERE owner_id=? AND id=?", (owner, asset_id)).fetchone()
+            row = db.execute(
+                """SELECT assets.*, EXISTS (SELECT 1 FROM library_retained_assets WHERE asset_id=assets.id) AS retained
+                   FROM assets WHERE owner_id=? AND id=?""",
+                (owner, asset_id),
+            ).fetchone()
         if row is None:
             raise HubError(404, "ASSET_NOT_FOUND", "找不到文件")
-        if row["expires_at"] <= now() or not self.path(asset_id).is_file():
+        if asset_expiry(row) <= now() or not self.path(asset_id).is_file():
             raise HubError(410, "ASSET_EXPIRED", "文件已过期或不再可用，请重新选择")
         return row
 
@@ -256,13 +269,36 @@ class Store:
         with self.write() as db:
             db.execute("DELETE FROM pair_codes WHERE expires_at<=?", (current,))
             db.execute("DELETE FROM pair_sessions WHERE expires_at<=?", (current,))
-            db.execute("DELETE FROM print_previews WHERE expires_at<=?", (current,))
+            active_prints = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='print_jobs'",
+            ).fetchone()
+            if active_prints:
+                db.execute(
+                    """DELETE FROM print_previews WHERE expires_at<=? AND NOT EXISTS (
+                        SELECT 1 FROM print_jobs WHERE preview_id=print_previews.id
+                        AND state NOT IN ('Completed','Cancelled','Failed','Unknown')
+                    )""",
+                    (current,),
+                )
+            else:
+                db.execute("DELETE FROM print_previews WHERE expires_at<=?", (current,))
             for kind in ("ready", "canonical", "original"):
                 db.execute(
                     """DELETE FROM assets WHERE kind=? AND expires_at<=?
+                    AND NOT EXISTS (SELECT 1 FROM library_retained_assets WHERE asset_id=assets.id)
                     AND NOT EXISTS (SELECT 1 FROM assets AS child WHERE child.parent_id=assets.id)
+                    AND NOT EXISTS (SELECT 1 FROM print_previews WHERE asset_id=assets.id OR ready_asset_id=assets.id)
                     AND NOT EXISTS (SELECT 1 FROM asset_tasks
-                                    WHERE state='Running' AND (source_asset_id=assets.id OR mask_asset_id=assets.id))""",
+                                    WHERE state IN ('Queued','Running') AND (
+                                        source_asset_id=assets.id OR mask_asset_id=assets.id
+                                        OR (assets.kind='canonical' AND source_asset_id=assets.parent_id)
+                                    ))
+                    AND NOT EXISTS (
+                        SELECT 1 FROM asset_task_inputs JOIN asset_tasks ON asset_tasks.id=task_id
+                        WHERE state IN ('Queued','Running') AND (
+                            asset_id=assets.id OR (assets.kind='canonical' AND asset_id=assets.parent_id)
+                        )
+                    )""",
                     (kind, current),
                 )
             # Runs under the same write lock as rename + insert.

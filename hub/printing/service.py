@@ -7,10 +7,10 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from .cups import CUPSAdapter
 from .profile import PHOTO_L, PHOTO_MEDIA, apply_conservative_rules, combine_spec, read_verified_profile
@@ -68,6 +68,20 @@ CREATE TABLE IF NOT EXISTS print_jobs (
     UNIQUE (device_id, key)
 );
 CREATE INDEX IF NOT EXISTS print_jobs_state_created ON print_jobs(state, created_at);
+CREATE INDEX IF NOT EXISTS print_history_device ON print_jobs(device_id, created_at, id);
+CREATE TABLE IF NOT EXISTS print_job_sources (
+    job_id TEXT PRIMARY KEY REFERENCES print_jobs(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    name TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS print_job_sources_asset ON print_job_sources(asset_id);
+CREATE TABLE IF NOT EXISTS print_batches (
+    device_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    job_ids_json TEXT NOT NULL,
+    PRIMARY KEY (device_id, key)
+);
 CREATE TABLE IF NOT EXISTS job_events (
     id INTEGER PRIMARY KEY,
     job_id TEXT NOT NULL REFERENCES print_jobs(id) ON DELETE CASCADE,
@@ -93,6 +107,19 @@ def _key(value: str) -> str:
 def _payload_hash(preview_id: str, media_confirmed: bool) -> str:
     payload = json.dumps([preview_id, media_confirmed], ensure_ascii=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def needs_media_confirmation(spec: dict) -> bool:
+    normalized = combine_spec(spec)
+    return (
+        normalized["tray"] == "manual" or normalized["paper"] in PHOTO_MEDIA
+        or normalized["mediaType"] in {"photo", "glossy"}
+    )
+
+
+def require_batch_media(spec: dict) -> None:
+    if spec.get("printerId") and combine_spec(spec)["paper"] == PHOTO_L:
+        raise PrintError(422, "BATCH_MANUAL_FEED", "Photo-L 手动进纸需要逐张确认，请单独打印。")
 
 
 def _job(row: sqlite3.Row) -> dict:
@@ -213,26 +240,14 @@ class PrintService:
     def submit(
         self, owner_id: str, idempotency_key: str, *, preview_id: str, printer_id: str,
         cap_version: str, spec: dict, ready_path: Path, ready_sha256: str,
-        media_confirmed: bool = False,
+        media_confirmed: bool = False, source_asset_id: str | None = None, file_name: str | None = None,
     ) -> dict:
         pending = self.existing(owner_id, idempotency_key, preview_id=preview_id,
                                 media_confirmed=media_confirmed)
         if pending is not None:
             return pending
-        normalized = combine_spec(spec)
-        needs_media_confirmation = (
-            normalized["tray"] == "manual"
-            or normalized["paper"] in PHOTO_MEDIA
-            or normalized["mediaType"] in {"photo", "glossy"}
-        )
-        if needs_media_confirmation and not media_confirmed:
-            raise PrintError(422, "MEDIA_CONFIRM_REQUIRED", "请确认已装入相纸或手动进纸纸张。")
-        if normalized["paper"] == PHOTO_L and (spec.get("copies", 1) != 1 or spec.get("outputSides") != 1):
-            raise PrintError(422, "MEDIA_CONFIRM_REQUIRED", "Photo-L 手动进纸需逐张确认。")
         caps = self.capabilities(printer_id)
-        options = self._verified_options(caps, spec, cap_version)
-        if not caps["acceptingJobs"] or caps["status"] == "offline":
-            raise PrintError(503, "PRINTER_OFFLINE", "系统队列当前不接受任务，请在 Mac 上检查打印机。", True)
+        options = self._submission_options(caps, spec, cap_version, media_confirmed)
         key = _key(idempotency_key)
         payload_hash = _payload_hash(preview_id, media_confirmed)
         job_id = uuid4().hex
@@ -250,24 +265,154 @@ class PrintService:
                 if duplicate is not None:
                     self._remove_file(job_id)
                     return duplicate
-                connection.execute(
-                    """
-                    INSERT INTO print_jobs (
-                        id, device_id, key, payload_hash, preview_id, printer_id, queue_name,
-                        spec_json, options_json, cap_version, ready_sha256, media_confirmed,
-                        state, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?)
-                    """,
-                    (job_id, owner_id, key, payload_hash, preview_id, printer_id, caps["queueName"],
-                     json.dumps(spec, sort_keys=True), json.dumps(options, sort_keys=True),
-                     cap_version, ready_sha256, int(media_confirmed), timestamp, timestamp),
+                job = self._insert_job(
+                    connection, job_id, owner_id, key, preview_id=preview_id, printer_id=printer_id,
+                    queue_name=caps["queueName"], spec=spec, options=options, cap_version=cap_version,
+                    ready_sha256=ready_sha256, media_confirmed=media_confirmed, timestamp=timestamp,
+                    source_asset_id=source_asset_id, file_name=file_name,
                 )
-                self._add_event(connection, job_id, None, "Queued")
-                job = self._select(connection, job_id)
         except Exception:
             self._remove_file(job_id)
             raise
         return _job(job)
+
+    def _submission_options(self, caps: dict, spec: dict, cap_version: str, media_confirmed: bool) -> dict:
+        if needs_media_confirmation(spec) and not media_confirmed:
+            raise PrintError(422, "MEDIA_CONFIRM_REQUIRED", "请确认已装入相纸或手动进纸纸张。")
+        if combine_spec(spec)["paper"] == PHOTO_L and (spec.get("copies", 1) != 1 or spec.get("outputSides") != 1):
+            raise PrintError(422, "MEDIA_CONFIRM_REQUIRED", "Photo-L 手动进纸需逐张确认。")
+        options = self._verified_options(caps, spec, cap_version)
+        if not caps["acceptingJobs"] or caps["status"] == "offline":
+            raise PrintError(503, "PRINTER_OFFLINE", "系统队列当前不接受任务，请在 Mac 上检查打印机。", True)
+        return options
+
+    def _insert_job(
+        self, connection, job_id: str, owner_id: str, key: str, *, preview_id: str,
+        printer_id: str, queue_name: str, spec: dict, options: dict, cap_version: str,
+        ready_sha256: str, media_confirmed: bool, timestamp: str, source_asset_id: str | None, file_name: str | None,
+    ) -> sqlite3.Row:
+        connection.execute(
+            """
+            INSERT INTO print_jobs (
+                id, device_id, key, payload_hash, preview_id, printer_id, queue_name,
+                spec_json, options_json, cap_version, ready_sha256, media_confirmed,
+                state, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Queued', ?, ?)
+            """,
+            (job_id, owner_id, key, _payload_hash(preview_id, media_confirmed), preview_id, printer_id, queue_name,
+             json.dumps(spec, sort_keys=True), json.dumps(options, sort_keys=True),
+             cap_version, ready_sha256, int(media_confirmed), timestamp, timestamp),
+        )
+        if source_asset_id is not None and file_name is not None:
+            connection.execute("INSERT INTO print_job_sources VALUES (?, ?, ?)", (job_id, source_asset_id, file_name))
+        self._add_event(connection, job_id, None, "Queued")
+        return self._select(connection, job_id)
+
+    @staticmethod
+    def _batch_digest(items: list[dict]) -> str:
+        payload = [(item["previewId"], item["mediaConfirmed"]) for item in items]
+        return hashlib.sha256(json.dumps(payload).encode("utf-8")).hexdigest()
+
+    def _lookup_batch(self, connection, owner_id: str, key: str, digest: str) -> list[dict] | None:
+        saved = connection.execute(
+            "SELECT payload_hash, job_ids_json FROM print_batches WHERE device_id=? AND key=?", (owner_id, key),
+        ).fetchone()
+        if saved is None:
+            return None
+        if saved["payload_hash"] != digest:
+            raise PrintError(409, "IDEMPOTENCY_CONFLICT", "批量幂等键已用于另一组打印预览。")
+        return [_job(self._get_owned(connection, owner_id, job_id)) for job_id in json.loads(saved["job_ids_json"])]
+
+    def existing_batch(self, owner_id: str, key: str, items: list[dict]) -> list[dict] | None:
+        with self._connection() as connection:
+            return self._lookup_batch(connection, owner_id, _key(key), self._batch_digest(items))
+
+    def submit_batch(self, owner_id: str, idempotency_key: str, items: list[dict], orders: list[dict]) -> list[dict]:
+        key = _key(idempotency_key)
+        digest = self._batch_digest(items)
+        for order in orders:
+            require_batch_media(order["spec"])
+        printer_id = orders[0]["printer_id"]
+        caps = self.capabilities(printer_id)
+        staged = []
+        committed = False
+        try:
+            for position, order in enumerate(orders):
+                order = dict(order)
+                ready_path = order.pop("ready_path")
+                options = self._submission_options(caps, order["spec"], order["cap_version"], order["media_confirmed"])
+                job_id = uuid4().hex
+                staged.append((job_id, str(uuid5(UUID(key), f"print-studio-batch:{position}")), options, order))
+                self._freeze(ready_path, self._path(job_id), order["ready_sha256"])
+            with self._connection() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                existing = self._lookup_batch(connection, owner_id, key, digest)
+                if existing is not None:
+                    return existing
+                job_ids, jobs = [], []
+                timestamp = _now()
+                for job_id, child_key, options, order in staged:
+                    if connection.execute(
+                        "SELECT 1 FROM print_jobs WHERE device_id=? AND key=?", (owner_id, child_key),
+                    ).fetchone():
+                        raise PrintError(409, "IDEMPOTENCY_CONFLICT", "批量打印中存在已使用的任务键。")
+                    job_ids.append(job_id)
+                    jobs.append(_job(self._insert_job(
+                        connection, job_id, owner_id, child_key, queue_name=caps["queueName"],
+                        options=options, timestamp=timestamp, **order,
+                    )))
+                connection.execute("INSERT INTO print_batches VALUES (?, ?, ?, ?)", (owner_id, key, digest, json.dumps(job_ids)))
+            committed = True
+            return jobs
+        finally:
+            if not committed:
+                for job_id, *_ in staged:
+                    self._remove_file(job_id)
+
+    def history(self, owner_id: str, limit: int, cursor: str | None = None) -> dict:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        with self._connection() as connection:
+            params = [owner_id, cutoff]
+            where = ""
+            if cursor:
+                anchor = self._get_owned(connection, owner_id, cursor)
+                where = " AND (job.created_at, job.id) < (?, ?)"
+                params.extend((anchor["created_at"], anchor["id"]))
+            rows = connection.execute(
+                "SELECT job.*, source.name AS file_name FROM print_jobs AS job "
+                "LEFT JOIN print_job_sources AS source ON source.job_id=job.id "
+                "WHERE job.device_id=? AND job.created_at>=?" + where
+                + " ORDER BY job.created_at DESC, job.id DESC LIMIT ?",
+                (*params, limit + 1),
+            ).fetchall()
+        return {
+            "items": [{**_job(row), "fileName": row["file_name"]} for row in rows[:limit]],
+            "nextCursor": rows[limit - 1]["id"] if len(rows) > limit else None,
+        }
+
+    def reprint_source(self, owner_id: str, job_id: str) -> tuple[str, dict]:
+        with self._connection() as connection:
+            row = self._get_owned(connection, owner_id, job_id)
+            if row["state"] not in TERMINAL_STATES:
+                raise PrintError(409, "PRINT_JOB_ACTIVE", "请等待原任务结束，再重新生成预览。")
+            source = connection.execute("SELECT asset_id FROM print_job_sources WHERE job_id=?", (job_id,)).fetchone()
+            if source is None:
+                source = connection.execute(
+                    "SELECT asset_id FROM print_previews WHERE id=? AND owner_id=?", (row["preview_id"], owner_id),
+                ).fetchone()
+            if source is None:
+                raise PrintError(410, "ASSET_EXPIRED", "原文件已不可用，请重新选择。")
+            spec = json.loads(row["spec_json"])
+            spec.pop("outputSides", None)
+            return source["asset_id"], spec
+
+    def cleanup_history(self) -> None:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM print_job_sources WHERE job_id IN (SELECT id FROM print_jobs "
+                "WHERE state IN ('Completed','Cancelled','Failed','Unknown') AND created_at<?)", (cutoff,),
+            )
 
     def get(self, owner_id: str, job_id: str) -> dict:
         with self._connection() as connection:
@@ -389,7 +534,7 @@ class PrintService:
                         OR (active.state = 'NeedsAttention' AND active.spool_id IS NOT NULL)
                     )
                 )
-                ORDER BY pending.created_at, pending.id LIMIT 1
+                ORDER BY pending.created_at, pending.rowid LIMIT 1
                 """,
             ).fetchone()
             if row is None:

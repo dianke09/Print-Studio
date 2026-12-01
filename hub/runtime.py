@@ -13,10 +13,13 @@ from .asset_tasks import CONVERTIBLE_MIMES, AssetTaskService
 from .documents.conversion import conversion_available
 from .documents_bridge import DocumentWorker
 from .errors import HubError
+from .library import LibraryService
 from .photo.service import PhotoService
+from .print_workflow import preview_batch, reprint, submit_batch, submit_print
 from .printing import PrintService
 from .settings import Settings
 from .store import Store
+from .tools import ToolService
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +52,8 @@ class Runtime:
         self.documents = DocumentWorker(self.store.temporary)
         self.conversions = AssetTaskService(self.store, self.documents, settings, self.check_disk)
         self.photos = PhotoService(self.conversions)
+        self.tools = ToolService(self.conversions)
+        self.library = LibraryService(self.store)
         self.print_adapter = print_adapter
         self.limiter = AttemptLimiter()
         self.stop = Event()
@@ -102,12 +107,18 @@ class Runtime:
         while not self.stop.wait(60):
             try:
                 self.store.cleanup()
+                self.printing.cleanup_history()
             except Exception:
                 logger.exception("Storage maintenance failed")
 
     def check_disk(self) -> None:
         if shutil.disk_usage(self.store.directory).free < self.settings.min_free_bytes:
             raise HubError(503, "DISK_SPACE_LOW", "Hub 剩余空间不足，请在 Mac 上清理磁盘", retryable=True)
+
+    preview_batch = preview_batch
+    reprint = reprint
+    submit_batch = submit_batch
+    submit_print = submit_print
 
     def diagnostics(self) -> dict:
         return {

@@ -95,6 +95,19 @@ def _process(request: dict) -> dict:
         from ..photo.matting import matte_photo
 
         return matte_photo(source, destination, max_pixels=request["maxPixels"])
+    if action == "detect_scan_edges":
+        from .scanning import detect_scan_edges
+
+        return detect_scan_edges(source, max_pixels=request["maxPixels"])
+    if action in {"scan_photos", "pdf_operation"}:
+        from .operations import pdf_operation
+        from .scanning import scan_photos
+
+        operation = scan_photos if action == "scan_photos" else pdf_operation
+        return operation(
+            [Path(name) for name in request["sourcePaths"]], destination, request["spec"],
+            max_pages=max_pages, max_pixels=request["maxPixels"],
+        )
     if action == "render_pdf_page":
         destination.write_bytes(render_pdf_page(source, request["page"], max_edge=request.get("maxEdge", 360)))
         return {}

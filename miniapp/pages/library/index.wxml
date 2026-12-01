@@ -1,0 +1,126 @@
+<view class="library">
+  <view wx:if="{{connected}}" class="tabs" aria-label="文件视图">
+    <button wx:for="{{views}}" wx:key="id" class="tab {{view === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="chooseView" disabled="{{busy}}" aria-pressed="{{view === item.id}}">{{item.label}}</button>
+  </view>
+
+  <text wx:if="{{status}}" class="notice" aria-live="polite">{{status}}</text>
+
+  <view wx:if="{{pendingPrint}}" class="panel">
+    <text class="title">{{pendingBatch ? '批量提交结果待确认' : '重打提交结果待确认'}}</text>
+    <text class="muted">使用原确认编号重试，避免重复打印。</text>
+    <button class="button primary" bindtap="retryConfirmedPrint" disabled="{{busy}}">查询或重试</button>
+  </view>
+
+  <view wx:if="{{preview && !pendingPrint}}" class="panel">
+    <view class="heading">
+      <text class="title">重打预览</text>
+      <button class="button" bindtap="closePreview" disabled="{{busy}}">关闭</button>
+    </view>
+    <text class="muted">打印机 {{preview.printerId}} · 预计 {{preview.totalSheets}} 张纸</text>
+    <text wx:if="{{previewWarning}}" class="notice">{{previewWarning}}</text>
+    <image wx:if="{{previewImage}}" class="sheet" src="{{previewImage}}" mode="widthFix" bindtap="enlargePreview" aria-label="放大重打预览" />
+    <button wx:else class="button" bindtap="retryPreview" disabled="{{busy}}">加载预览</button>
+    <view wx:if="{{previewImage && preview.readyPageCount > 1}}" class="pager">
+      <button class="button" bindtap="previousPreview" disabled="{{busy || previewPage <= 1}}">上一页</button>
+      <text class="muted">{{previewPage}} / {{preview.readyPageCount}}</text>
+      <button class="button" bindtap="nextPreview" disabled="{{busy || previewPage >= preview.readyPageCount}}">下一页</button>
+    </view>
+    <button class="button primary full" bindtap="submitReprint" disabled="{{busy || !previewImage}}">确认重打</button>
+  </view>
+
+  <view wx:if="{{rawTextTitle}}" class="panel">
+    <view class="heading"><text class="filename">{{rawTextTitle}}</text><button class="button" bindtap="closeText">关闭</button></view>
+    <scroll-view class="text-preview" scroll-y>
+      <text selectable>{{rawText}}</text>
+    </scroll-view>
+  </view>
+
+  <block wx:if="{{connected}}">
+    <view wx:if="{{view !== 'history'}}" class="filters">
+      <input class="input" placeholder="搜索文件名" aria-label="搜索文件名" maxlength="120" value="{{query}}" bindinput="editQuery" bindconfirm="search" disabled="{{busy}}" />
+      <input class="input" placeholder="分类" aria-label="筛选分类" maxlength="40" value="{{category}}" bindinput="editCategoryFilter" bindconfirm="search" disabled="{{busy}}" />
+      <button class="button primary" bindtap="search" disabled="{{busy}}">{{busy ? '加载中' : '查找'}}</button>
+    </view>
+
+    <block wx:if="{{view !== 'history'}}">
+      <button wx:if="{{loaded || batchMode}}" class="button full" bindtap="toggleBatch" disabled="{{busy || pendingPrint}}">{{batchMode ? '退出批量选择' : '批量打印或导出'}}</button>
+      <view wx:if="{{batchMode}}" class="panel">
+        <text class="title">批量队列</text>
+        <text class="muted">从文件列表选择 2 至 10 个 PDF 或图片。按列表顺序处理，各打印文件独立起页。</text>
+        <view wx:for="{{batchSelection}}" wx:key="assetId" class="queue-row">
+          <text class="filename">{{index + 1}}. {{item.name}}</text>
+          <view class="actions">
+            <button class="button" data-id="{{item.assetId}}" data-step="-1" bindtap="moveBatchFile" disabled="{{busy || pendingPrint || index === 0}}">上移</button>
+            <button class="button" data-id="{{item.assetId}}" data-step="1" bindtap="moveBatchFile" disabled="{{busy || pendingPrint || index === batchSelection.length - 1}}">下移</button>
+            <button class="button" data-id="{{item.assetId}}" bindtap="dropBatchFile" disabled="{{busy || pendingPrint}}">移出</button>
+          </view>
+        </view>
+        <view class="field">
+          <text>输出方式</text>
+          <picker mode="selector" range="{{batchPrinterLabels}}" value="{{batchPrinterIndex}}" bindchange="chooseBatchPrinter" disabled="{{busy || pendingPrint}}">
+            <view class="input">{{batchPrinterLabels[batchPrinterIndex]}}</view>
+          </picker>
+        </view>
+        <view wx:if="{{batchPrinterIndex}}" class="field">
+          <text>已验证的打印组合</text>
+          <picker mode="selector" range="{{batchCombinationLabels}}" value="{{batchCombinationIndex}}" bindchange="chooseBatchCombination" disabled="{{busy || pendingPrint}}">
+            <view class="input">{{batchCombinationLabels[batchCombinationIndex]}}</view>
+          </picker>
+        </view>
+        <text class="muted">按顺序处理全部页，每个文件输出一份。</text>
+        <view class="actions">
+          <button class="button primary" bindtap="prepareBatch" disabled="{{busy || pendingPrint || batchSelection.length < 2}}">生成批量预览</button>
+          <button class="button" bindtap="refreshBatchPrinters" disabled="{{busy || pendingPrint}}">刷新打印机</button>
+        </view>
+      </view>
+      <view wx:if="{{batchPreviews.length && !pendingPrint}}" class="panel">
+        <text class="title">批量预览</text>
+        <text wx:if="{{batchPrinterIndex}}" class="muted">预计用纸 {{batchTotalSheets}} 张。逐一打开 PDF 后可确认打印。</text>
+        <view wx:for="{{batchPreviews}}" wx:key="previewId" class="queue-row">
+          <text class="filename">{{index + 1}}. {{item.name}}</text>
+          <text class="muted">{{item.readyPageCount}} 页{{item.viewed ? ' · 已查看' : ''}}</text>
+          <text wx:if="{{item.warning}}" class="notice">{{item.warning}}</text>
+          <button class="button" data-id="{{item.previewId}}" bindtap="openBatchPreview" disabled="{{busy}}">打开 PDF</button>
+        </view>
+        <button wx:if="{{batchPrinterIndex}}" class="button primary full" bindtap="submitBatch" disabled="{{busy || !batchCanSubmit}}">确认批量打印</button>
+      </view>
+    </block>
+
+    <block wx:if="{{view === 'history'}}">
+      <button class="button full" bindtap="search" disabled="{{busy}}">{{busy ? '加载中' : (loaded ? '刷新历史' : '查看历史')}}</button>
+      <view wx:for="{{history}}" wx:key="jobId" class="panel">
+        <text class="filename">{{item.title}}</text>
+        <text class="muted">{{item.stateText}}</text>
+        <text wx:if="{{item.timeText || item.printerId}}" class="muted">{{item.timeText}}{{item.timeText && item.printerId ? ' · ' : ''}}{{item.printerId}}</text>
+        <button wx:if="{{item.mayReprint}}" class="button" data-id="{{item.jobId}}" bindtap="prepareReprint" disabled="{{busy || pendingPrint}}">准备重打</button>
+      </view>
+      <text wx:if="{{loaded && !history.length}}" class="empty">暂无打印记录。</text>
+    </block>
+
+    <block wx:else>
+      <view wx:for="{{items}}" wx:key="assetId" class="panel">
+        <button class="file-open" data-id="{{item.assetId}}" bindtap="openFile" disabled="{{busy}}" aria-label="打开 {{item.name}}">
+          <text class="filename">{{item.name}}</text>
+          <text class="muted">{{item.details}}{{item.sensitive ? ' · 敏感' : ''}}</text>
+        </button>
+        <text wx:if="{{item.retention}}" class="muted">{{item.retention}}</text>
+        <view wx:if="{{editId === item.assetId}}" class="editor">
+          <label class="field"><text>名称</text><input class="input" maxlength="200" value="{{editName}}" bindinput="editAssetName" disabled="{{busy}}" /></label>
+          <label class="field"><text>分类</text><input class="input" maxlength="40" value="{{editCategory}}" bindinput="editAssetCategory" disabled="{{busy}}" /></label>
+          <view class="actions">
+            <button class="button primary" bindtap="saveEdits" disabled="{{busy}}">保存</button>
+            <button class="button" bindtap="cancelEdit" disabled="{{busy}}">取消</button>
+          </view>
+        </view>
+        <view wx:else class="actions">
+          <button wx:if="{{batchMode && item.pageCount && (item.mime === 'application/pdf' || item.mime === 'image/jpeg' || item.mime === 'image/png' || item.mime === 'image/webp')}}" class="button" data-id="{{item.assetId}}" bindtap="selectBatchFile" disabled="{{busy || pendingPrint}}">{{batchSelectedIds[item.assetId] ? '取消选择' : '加入批量'}}</button>
+          <button class="button" data-id="{{item.assetId}}" bindtap="toggleFavorite" disabled="{{busy}}">{{item.favorite ? '取消收藏' : '收藏'}}</button>
+          <button class="button" data-id="{{item.assetId}}" bindtap="beginEdit" disabled="{{busy}}">编辑</button>
+          <button class="button danger" data-id="{{item.assetId}}" bindtap="deleteFile" disabled="{{busy}}">删除</button>
+        </view>
+      </view>
+      <text wx:if="{{loaded && !items.length}}" class="empty">{{view === 'favorites' ? '暂无收藏文件。' : (view === 'works' ? '暂无工具生成的作品。' : '暂无匹配文件。')}}</text>
+    </block>
+    <button wx:if="{{nextCursor}}" class="button full" bindtap="more" disabled="{{busy}}">加载更多</button>
+  </block>
+</view>

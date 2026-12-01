@@ -1,0 +1,82 @@
+@import "../photo/index.wxss";
+
+.source-row {
+  margin-top: 18rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx solid #dfe7e0;
+}
+
+.source-meta {
+  justify-content: flex-start;
+}
+
+.source-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 28rpx;
+  line-height: 1.4;
+}
+
+.source-thumbnail {
+  flex-shrink: 0;
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 10rpx;
+}
+
+.file-actions .button {
+  min-height: 72rpx;
+  padding: 8rpx 14rpx;
+  font-size: 25rpx;
+}
+
+.scan-guide {
+  position: relative;
+  width: 100%;
+  max-width: 520rpx;
+  margin: 0 auto;
+  border: 1rpx solid #796e4a;
+  border-radius: 12rpx;
+  background: #e8eee8;
+}
+
+.guide-fill {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(37, 115, 70, 0.34);
+}
+
+.guide-point {
+  position: absolute;
+  z-index: 1;
+  width: 38rpx;
+  height: 38rpx;
+  transform: translate(-50%, -50%);
+  border: 2rpx solid white;
+  border-radius: 50%;
+  background: #375449;
+  color: white;
+  font-size: 22rpx;
+  font-weight: 650;
+  line-height: 32rpx;
+  text-align: center;
+}
+
+.point-active {
+  background: #916514;
+}
+
+.multiline-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.rotate {
+  margin-top: 8rpx;
+}
+
+.pager-summary {
+  align-self: center;
+}

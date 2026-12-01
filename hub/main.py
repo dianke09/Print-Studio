@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, Request, Security
+from fastapi import Depends, FastAPI, Header, Query, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -21,6 +21,7 @@ from .errors import HubError
 from .photo.schemas import (
     PhotoLayoutRequest, PhotoMattingRequest, PhotoPresetsResult, PhotoRenderRequest, PhotoTaskResult,
 )
+from .print_workflow import build_print_preview
 from .printing import PrintError
 from .runtime import Runtime
 from .schemas import (
@@ -30,6 +31,12 @@ from .schemas import (
 )
 from .settings import Settings
 from .store import ASSET_LIFETIME, now, timestamp
+from .tool_schemas import (
+    BatchPreviewRequest, BatchPreviewResult, BatchSubmitRequest, BatchSubmitResult,
+    DeletedAssetResult, FavoriteRequest, LibraryItem, LibraryMetadataRequest, LibraryResult,
+    PdfOperationRequest, PrintHistoryResult, ReprintResult, ScanEdgesRequest, ScanEdgesResult,
+    ScanPhotosRequest, ToolTaskResult,
+)
 
 API = "/api/v1"
 AUTH = HTTPBearer(auto_error=False)
@@ -39,6 +46,7 @@ UPLOAD_MIMES = {
     ".png": "image/png", ".webp": "image/webp",
 }
 LOCAL_HEADER_SIZE = 1024 * 1024
+AssetTaskResult = ToolTaskResult | PhotoTaskResult | ConversionTaskResult
 
 
 def ok(request: Request, data: dict) -> dict:
@@ -372,27 +380,97 @@ def create_public(runtime: Runtime) -> FastAPI:
             owner, "layout", body.assetId, body.model_dump(mode="json", exclude={"assetId"}),
         ))
 
-    @app.get(API + "/tasks/{task_id}", response_model=Result[PhotoTaskResult | ConversionTaskResult],
+    @app.post(API + "/scan/edges", response_model=Result[ScanEdgesResult],
+              responses=errors(401, 403, 404, 410, 413, 422, 503))
+    def scan_edges(request: Request, body: ScanEdgesRequest, owner: Annotated[str, Depends(device)]):
+        """Find the photo's normalized page corners."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.tools.edges(owner, body.assetId))
+
+    @app.post(API + "/scan/photos", status_code=202, response_model=Result[ToolTaskResult],
+              response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422, 429, 503))
+    def scan_photos(request: Request, body: ScanPhotosRequest, owner: Annotated[str, Depends(device)]):
+        """Queue a document scan PDF from cropped page photos."""
+        forbid_cleartext(request, True)
+        asset_ids = [page.assetId for page in body.pages]
+        options = {
+            "pages": [page.model_dump(mode="json", exclude={"assetId"}, exclude_none=True) for page in body.pages],
+            "paper": body.paper,
+            "dpi": body.dpi,
+        }
+        return ok(request, runtime.tools.submit(owner, "scan", asset_ids, options))
+
+    @app.post(API + "/pdf/operations", status_code=202, response_model=Result[ToolTaskResult],
+              response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422, 429, 503))
+    def pdf_operation(request: Request, body: PdfOperationRequest, owner: Annotated[str, Depends(device)]):
+        """Queue a PDF operation on a device's existing assets."""
+        forbid_cleartext(request, True)
+        options = body.model_dump(mode="json", exclude={"assetIds"}, exclude_none=True)
+        return ok(request, runtime.tools.submit(owner, "pdf", body.assetIds, options))
+
+    @app.get(API + "/tasks/{task_id}", response_model=Result[AssetTaskResult],
              response_model_exclude_none=True, responses=errors(401, 403, 404, 410, 422))
     def task(request: Request, task_id: Id, owner: Annotated[str, Depends(device)]):
-        """Fetch document or photo processing progress and the resulting asset."""
+        """Fetch progress or outputs for a file processing task."""
         if runtime.photos.owns_task(owner, task_id):
             forbid_cleartext(request, True)
             return ok(request, runtime.photos.get(owner, task_id))
+        if runtime.tools.owns_task(owner, task_id):
+            forbid_cleartext(request, True)
+            return ok(request, runtime.tools.get(owner, task_id))
         asset = runtime.conversions.source(owner, task_id)
         forbid_cleartext(request, bool(asset["sensitive"]))
         return ok(request, runtime.conversions.get(owner, task_id))
 
-    @app.post(API + "/tasks/{task_id}/cancel", response_model=Result[PhotoTaskResult | ConversionTaskResult],
+    @app.post(API + "/tasks/{task_id}/cancel", response_model=Result[AssetTaskResult],
               response_model_exclude_none=True, responses=errors(401, 403, 404, 409, 410, 422))
     def cancel_task(request: Request, task_id: Id, owner: Annotated[str, Depends(device)]):
         """Request cancellation and return the current task state."""
         if runtime.photos.owns_task(owner, task_id):
             forbid_cleartext(request, True)
             return ok(request, runtime.photos.cancel(owner, task_id))
+        if runtime.tools.owns_task(owner, task_id):
+            forbid_cleartext(request, True)
+            return ok(request, runtime.tools.cancel(owner, task_id))
         asset = runtime.conversions.source(owner, task_id)
         forbid_cleartext(request, bool(asset["sensitive"]))
         return ok(request, runtime.conversions.cancel(owner, task_id))
+
+    @app.get(API + "/library", response_model=Result[LibraryResult], responses=errors(400, 401, 403, 422))
+    def library(
+        request: Request, owner: Annotated[str, Depends(device)], mode: Literal["recent", "favorites", "works"] = "recent",
+        q: Annotated[str | None, Query(max_length=120)] = None,
+        category: Annotated[str | None, Query(max_length=40)] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 30,
+        cursor: Annotated[str | None, Query(max_length=512)] = None,
+    ):
+        """List, filter, or search files owned by the current device."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.library.list(owner, mode=mode, q=q, category=category, limit=limit, cursor=cursor))
+
+    @app.post(API + "/favorites", response_model=Result[LibraryItem], responses=errors(401, 403, 404, 410, 422))
+    def favorite(request: Request, body: FavoriteRequest, owner: Annotated[str, Depends(device)]):
+        """Set a library item's favorite status and optional display metadata."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.library.favorite(
+            owner, body.assetId, body.favorite, name=body.name, category=body.category,
+        ))
+
+    @app.patch(API + "/assets/{asset_id}", response_model=Result[LibraryItem], responses=errors(401, 403, 404, 410, 422))
+    @app.put(API + "/assets/{asset_id}", response_model=Result[LibraryItem], responses=errors(401, 403, 404, 410, 422))
+    def update_asset(
+        request: Request, asset_id: Id, body: LibraryMetadataRequest, owner: Annotated[str, Depends(device)],
+    ):
+        """Change the display name or category of a library item."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.library.update(owner, asset_id, name=body.name, category=body.category))
+
+    @app.delete(API + "/assets/{asset_id}", response_model=Result[DeletedAssetResult],
+                responses=errors(401, 403, 404, 409, 410, 422))
+    def delete_asset(request: Request, asset_id: Id, owner: Annotated[str, Depends(device)]):
+        """Delete an owned item unless a current workflow still references it."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.library.delete(owner, asset_id))
 
     @app.get(API + "/assets/{asset_id}/download", response_class=FileResponse, responses={
         200: {"description": "Original or derived file", "content": {
@@ -438,51 +516,7 @@ def create_public(runtime: Runtime) -> FastAPI:
         forbid_cleartext(request, bool(asset["sensitive"]))
         require_previewable(asset["mime"])
         spec = body.spec.model_dump(mode="json")
-        cap_version = "pdf-export"
-        if body.spec.printerId:
-            caps = runtime.printing.capabilities(body.spec.printerId)
-            cap_version = caps["capVersion"]
-            if cap_version != body.capVersion:
-                raise HubError(409, "CAPABILITY_CHANGED", "打印机能力已变化，请重新选择并预览")
-            runtime.printing.prepare_options(body.spec.printerId, spec, cap_version)
-        runtime.check_disk()
-        pdf_id = store.pdf_id(owner, asset)
-        preview_id = uuid4().hex
-        expires = min(now() + 30 * 60, asset["expires_at"])
-        temporary = runtime.documents.temporary()
-        ready_id = None
-        try:
-            counts = runtime.documents.call(
-                "compose_print_ready", store.path(pdf_id), temporary,
-                spec=spec, maxPages=runtime.settings.max_pages,
-            )
-            counts["warnings"] = list(dict.fromkeys(
-                json.loads(asset["warnings_json"]) + counts.get("warnings", []),
-            ))
-            hash_ = None
-            with store.write() as db:
-                ready_id = store.save_asset(
-                    db, owner, temporary, name=Path(asset["name"]).stem + "-PrintReady.pdf",
-                    mime=PDF, kind="ready", sensitive=bool(asset["sensitive"]),
-                    page_count=counts["readyPageCount"],
-                    warnings=counts["warnings"], parent=asset["id"], expires=asset["expires_at"],
-                )
-                hash_ = db.execute("SELECT sha256 FROM assets WHERE id=?", (ready_id,)).fetchone()[0]
-                db.execute(
-                    "INSERT INTO print_previews VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (preview_id, owner, body.assetId, ready_id, json.dumps(spec), json.dumps(counts),
-                     cap_version, expires),
-                )
-            return ok(request, {
-                **counts, "previewId": preview_id, "readyAssetId": ready_id, "readySha256": hash_,
-                "capVersion": cap_version, "expiresAt": timestamp(expires),
-            })
-        except BaseException:
-            if ready_id:
-                store.path(ready_id).unlink(missing_ok=True)
-            raise
-        finally:
-            temporary.unlink(missing_ok=True)
+        return ok(request, build_print_preview(runtime, owner, asset, spec, body.capVersion))
 
     @app.post(API + "/print-jobs", status_code=202, response_model=Result[PrintJobResult],
               responses=errors(400, 401, 403, 409, 410, 422, 503))
@@ -490,28 +524,41 @@ def create_public(runtime: Runtime) -> FastAPI:
         request: Request, body: SubmitRequest, owner: Annotated[str, Depends(device)],
         key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
     ):
-        service = runtime.printing
-        existing = service.existing(
-            owner, key, preview_id=body.previewId, media_confirmed=body.mediaConfirmed,
-        )
-        if existing is not None:
-            return ok(request, existing)
-        with store.connection() as db:
-            row = db.execute(
-                "SELECT * FROM print_previews WHERE id=? AND owner_id=?", (body.previewId, owner),
-            ).fetchone()
-        if row is None or row["expires_at"] <= now():
-            raise HubError(410, "PREVIEW_EXPIRED", "预览不可用，请重新预览并确认")
-        spec = json.loads(row["spec_json"])
-        if not spec["printerId"]:
-            raise HubError(409, "PRINTER_REQUIRED", "此预览仅供 PDF 导出，请选定打印机后重新预览")
-        spec["outputSides"] = json.loads(row["counts_json"])["outputSides"]
-        asset = store.asset(owner, row["ready_asset_id"])
-        return ok(request, service.submit(
-            owner, key, preview_id=body.previewId, printer_id=spec["printerId"],
-            cap_version=row["cap_version"], spec=spec, ready_path=store.path(asset["id"]),
-            ready_sha256=asset["sha256"], media_confirmed=body.mediaConfirmed,
-        ))
+        return ok(request, runtime.submit_print(owner, key, body.previewId, body.mediaConfirmed))
+
+    @app.get(API + "/print-jobs", response_model=Result[PrintHistoryResult], responses=errors(400, 401, 403, 404, 422))
+    def print_history(
+        request: Request, owner: Annotated[str, Depends(device)],
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+        cursor: Annotated[str | None, Query(max_length=512)] = None,
+    ):
+        """List the device's recent print jobs and their reported state."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.printing.history(owner, limit, cursor))
+
+    @app.post(API + "/print-jobs/{job_id}/reprint", response_model=Result[ReprintResult],
+              responses=errors(401, 403, 404, 409, 410, 422, 503))
+    def reprint(request: Request, job_id: Id, owner: Annotated[str, Depends(device)]):
+        """Prepare a new preview for review before a separate print confirmation."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.reprint(owner, job_id))
+
+    @app.post(API + "/print-batches/previews", response_model=Result[BatchPreviewResult],
+              responses=errors(401, 403, 404, 409, 410, 422, 503))
+    def batch_previews(request: Request, body: BatchPreviewRequest, owner: Annotated[str, Depends(device)]):
+        """Prepare one preview per ordered asset using a shared print configuration."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.preview_batch(owner, body.assetIds, body.spec.model_dump(mode="json"), body.capVersion))
+
+    @app.post(API + "/print-batches", status_code=202, response_model=Result[BatchSubmitResult],
+              responses=errors(400, 401, 403, 404, 409, 410, 422, 503))
+    def submit_batch(
+        request: Request, body: BatchSubmitRequest, owner: Annotated[str, Depends(device)],
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+    ):
+        """Submit the confirmed previews as ordered print jobs."""
+        forbid_cleartext(request, True)
+        return ok(request, runtime.submit_batch(owner, key, [item.model_dump() for item in body.items]))
 
     @app.get(API + "/print-jobs/{job_id}", response_model=Result[PrintJobResult],
              responses=errors(401, 403, 404))

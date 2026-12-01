@@ -13,6 +13,8 @@ import pytest
 
 from hub.main import create_admin, create_public
 from hub.printing import MockPrinterAdapter, mock_capability_profile
+from hub.printing.profile import PHOTO_L
+from hub.printing.types import SpoolObservation
 from hub.runtime import Runtime
 from hub.settings import Settings
 from hub.store import Store, now
@@ -288,7 +290,7 @@ def test_conversion_migration_preserves_p0_database(tmp_path):
     store.initialize()
     assert store.hub_id == "a" * 32
     with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert db.execute("SELECT count(*) FROM asset_tasks").fetchone()[0] == 0
 
 
@@ -386,3 +388,149 @@ def test_photo_render_and_exact_size_sheet(apps):
     with pikepdf.open(BytesIO(exported.content)) as pdf:
         assert tuple(float(value) for value in pdf.pages[0].mediabox)[2:] == pytest.approx((288, 432))
     assert public.get(PREFIX + f"/assets/{source}/download", headers=owner).content == original
+
+
+def test_scan_pdf_and_library_flow(apps):
+    _, public, admin, admin_auth = apps
+    owner = bearer(pair_device(public, admin, admin_auth)["token"])
+    other = bearer(pair_device(public, admin, admin_auth, "另一台设备")["token"])
+    consent = {**owner, "X-PrintStudio-Allow-Cleartext": "once"}
+    upload = public.post(
+        PREFIX + "/assets", headers=owner,
+        files={"file": ("page.png", (FIXTURES / "p0-album.png").read_bytes(), "image/png")},
+    )
+    assert upload.status_code == 201
+    source = upload.json()["data"]["assetId"]
+    edges = public.post(PREFIX + "/scan/edges", headers=consent, json={"assetId": source})
+    assert edges.status_code == 200 and len(edges.json()["data"]["corners"]) == 4
+    scan = {"pages": [{"assetId": source, "filter": "color"}, {"assetId": source, "rotation": 90}], "paper": "a4"}
+    assert public.post(PREFIX + "/scan/photos", headers=owner, json=scan).status_code == 403
+    response = public.post(PREFIX + "/scan/photos", headers=consent, json=scan)
+    assert response.status_code == 202, response.json()
+    scan_id = response.json()["data"]["taskId"]
+    assert public.get(PREFIX + f"/tasks/{scan_id}", headers={**other, "X-PrintStudio-Allow-Cleartext": "once"}).status_code == 404
+    scanned = wait_for_conversion(public, scan_id, consent, "Succeeded", "Failed")
+    assert scanned["state"] == "Succeeded", scanned
+    assert scanned["result"]["pageCount"] == 2
+    pdf = scanned["result"]["assetId"]
+    split = public.post(PREFIX + "/pdf/operations", headers=consent, json={
+        "action": "split", "assetIds": [pdf], "groups": ["2", "1"],
+    })
+    assert split.status_code == 202, split.json()
+    task = wait_for_conversion(public, split.json()["data"]["taskId"], consent, "Succeeded", "Failed")
+    assert task["state"] == "Succeeded", task
+    outputs = task["result"]["assets"]
+    assert len(outputs) == 2 and all(item["pageCount"] == 1 for item in outputs)
+    for item in outputs:
+        exported = public.get(PREFIX + f"/assets/{item['assetId']}/download", headers=consent)
+        with pikepdf.open(BytesIO(exported.content)) as result:
+            assert len(result.pages) == 1
+    assert public.post(PREFIX + "/favorites", headers=consent, json={
+        "assetId": outputs[1]["assetId"], "favorite": True, "name": "练习.pdf", "category": "资料",
+    }).status_code == 200
+    favorites = public.get(PREFIX + "/library", headers=consent, params={"mode": "favorites", "q": "练习"})
+    assert [item["assetId"] for item in favorites.json()["data"]["items"]] == [outputs[1]["assetId"]]
+    assert public.get(PREFIX + "/library", headers=owner).status_code == 403
+
+
+def test_batch_print_atomic_idempotent_order_and_reprint(tmp_path):
+    adapter = MockPrinterAdapter()
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps(mock_capability_profile(adapter)))
+    runtime = Runtime(Settings(data_dir=tmp_path / "data", profile=profile), print_adapter=adapter)
+    with (
+        TestClient(create_public(runtime), client=("127.0.0.1", 50000)) as public,
+        TestClient(create_admin(runtime), client=("127.0.0.1", 50001)) as admin,
+    ):
+        auth = bearer(runtime.store.admin_token_path.read_text().strip())
+        owner = bearer(pair_device(public, admin, auth)["token"])
+        consent = {**owner, "X-PrintStudio-Allow-Cleartext": "once"}
+        printer, = public.get(PREFIX + "/printers", headers=owner).json()["data"]["printers"]
+        source = (FIXTURES / "p0-print-a4.pdf").read_bytes()
+        ids = []
+        for name in ("first.pdf", "second.pdf"):
+            uploaded = public.post(PREFIX + "/assets", headers=owner, files={"file": (name, source)})
+            assert uploaded.status_code == 201
+            ids.append(uploaded.json()["data"]["assetId"])
+        exported = public.post(PREFIX + "/print-batches/previews", headers=consent, json={"assetIds": ids, "spec": {}})
+        assert exported.status_code == 200, exported.json()
+        assert all(item["printerId"] is None for item in exported.json()["data"]["previews"])
+        manual = public.post(PREFIX + "/print-batches/previews", headers=consent, json={
+            "assetIds": ids, "spec": {"printerId": printer["id"], "paper": PHOTO_L, "tray": "manual"},
+            "capVersion": printer["capVersion"],
+        })
+        assert manual.status_code == 422 and manual.json()["error"]["code"] == "BATCH_MANUAL_FEED"
+        prepared = public.post(PREFIX + "/print-batches/previews", headers=consent, json={
+            "assetIds": ids, "spec": {"printerId": printer["id"]}, "capVersion": printer["capVersion"],
+        })
+        assert prepared.status_code == 200, prepared.json()
+        previews = prepared.json()["data"]["previews"]
+        assert [item["assetId"] for item in previews] == ids
+        items = [{"previewId": item["previewId"], "mediaConfirmed": False} for item in previews]
+        key = {**consent, "Idempotency-Key": str(uuid4())}
+        # A stale second preview must leave the first one unsubmitted.
+        broken = [items[0], {"previewId": uuid4().hex, "mediaConfirmed": False}]
+        assert public.post(PREFIX + "/print-batches", headers=key, json={"items": broken}).status_code == 410
+        assert public.get(PREFIX + "/print-jobs", headers=consent).json()["data"]["items"] == []
+        second_path = runtime.store.path(previews[1]["readyAssetId"])
+        intact = second_path.read_bytes()
+        second_path.write_bytes(b"%PDF-corrupt")
+        try:
+            failed = public.post(PREFIX + "/print-batches", headers=key, json={"items": items})
+            assert failed.status_code == 409 and failed.json()["error"]["code"] == "PREVIEW_CHANGED"
+            assert list(runtime.printing.spool_dir.iterdir()) == []
+            assert public.get(PREFIX + "/print-jobs", headers=consent).json()["data"]["items"] == []
+        finally:
+            second_path.write_bytes(intact)
+        accepted = public.post(PREFIX + "/print-batches", headers=key, json={"items": items})
+        assert accepted.status_code == 202, accepted.json()
+        first, second = [item["jobId"] for item in accepted.json()["data"]["jobs"]]
+        repeated = public.post(PREFIX + "/print-batches", headers=key, json={"items": items})
+        assert [item["jobId"] for item in repeated.json()["data"]["jobs"]] == [first, second]
+        assert public.post(PREFIX + "/print-batches", headers=key, json={"items": items[::-1]}).status_code == 409
+        history = public.get(PREFIX + "/print-jobs?limit=1", headers=consent).json()["data"]
+        assert len(history["items"]) == 1 and history["nextCursor"]
+        page = public.get(PREFIX + "/print-jobs", headers=consent, params={"cursor": history["nextCursor"]})
+        assert {item["fileName"] for item in history["items"] + page.json()["data"]["items"]} == {"first.pdf", "second.pdf"}
+        assert public.post(PREFIX + f"/print-jobs/{first}/reprint", headers=consent).status_code == 409
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            job = public.get(PREFIX + f"/print-jobs/{first}", headers=owner).json()["data"]
+            if job["spoolId"]:
+                break
+            time.sleep(0.05)
+        assert job["spoolId"] == "P0_Test-1"
+        adapter.jobs[job["spoolId"]] = SpoolObservation("Completed")
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            fresh = public.post(PREFIX + f"/print-jobs/{first}/reprint", headers=consent)
+            if fresh.status_code != 409:
+                break
+            time.sleep(0.05)
+        assert fresh.status_code == 200, fresh.json()
+        assert fresh.json()["data"]["previewId"] != items[0]["previewId"]
+        assert len(public.get(PREFIX + "/print-jobs", headers=consent).json()["data"]["items"]) == 2
+
+
+def test_deleting_source_during_preview_returns_asset_expired(apps, monkeypatch):
+    runtime, public, admin, auth = apps
+    device = pair_device(public, admin, auth)
+    owner = bearer(device["token"])
+    uploaded = public.post(
+        PREFIX + "/assets", headers=owner,
+        files={"file": ("fixture.pdf", (FIXTURES / "p0-print-a4.pdf").read_bytes())},
+    )
+    asset_id = uploaded.json()["data"]["assetId"]
+    original_call = runtime.documents.call
+
+    def compose_then_delete(action, *args, **kwargs):
+        result = original_call(action, *args, **kwargs)
+        if action == "compose_print_ready":
+            runtime.library.delete(device["deviceId"], asset_id)
+        return result
+
+    monkeypatch.setattr(runtime.documents, "call", compose_then_delete)
+    preview = public.post(PREFIX + "/print-previews", headers=owner, json={"assetId": asset_id, "spec": {}})
+    assert preview.status_code == 410
+    assert preview.json()["error"]["code"] == "ASSET_EXPIRED"
+    assert list(runtime.store.assets.iterdir()) == []

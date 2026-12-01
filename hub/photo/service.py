@@ -42,7 +42,7 @@ class PhotoService:
     def owns_task(self, owner: str, task_id: str) -> bool:
         with self.store.connection() as db:
             return db.execute(
-                "SELECT 1 FROM asset_tasks WHERE id=? AND owner_id=? AND operation!='convert'",
+                "SELECT 1 FROM asset_tasks WHERE id=? AND owner_id=? AND operation IN ('render','layout','matting')",
                 (task_id, owner),
             ).fetchone() is not None
 

@@ -82,11 +82,17 @@ export class LocalTransport {
     return headers
   }
 
-  request<T>(path: string, data?: WechatMiniprogram.IAnyObject, extraHeaders?: Record<string, string>, timeout = 12000): Promise<T> {
+  request<T>(
+    path: string,
+    data?: WechatMiniprogram.IAnyObject,
+    extraHeaders?: Record<string, string>,
+    timeout = 12000,
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE' = data === undefined ? 'GET' : 'POST',
+  ): Promise<T> {
     return new Promise((resolve, reject) => {
       wx.request({
         url: this.url(path),
-        method: data === undefined ? 'GET' : 'POST',
+        method,
         data,
         header: { ...this.headers(), ...extraHeaders },
         timeout,
