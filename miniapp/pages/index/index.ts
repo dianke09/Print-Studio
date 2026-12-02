@@ -1,6 +1,8 @@
 import { Companion, confirm, forgetCompanion, getCompanion, normalizeAddress, readPairCode, saveCompanion, validateCode } from '../../services/connection'
 import { Asset, Capability, ConversionTask, HubIdentity, PairClaim, PairSession, PrintJob, PrintPreview, Printer, PrintSpec, VerifiedSpec } from '../../services/contracts'
 import { ChosenFile, fromNetworkFailure, HubError, LocalTransport, messageFrom } from '../../services/transport'
+import { fileAccessFailure, WeChatFileError } from '../../services/file-access'
+import { privacyPromptActions, privacyPromptData, releasePrivacyPrompt } from '../../services/privacy'
 
 interface PairAttempt extends PairSession {
   baseUrl: string
@@ -43,6 +45,9 @@ const defaultSpec: VerifiedSpec = {
   quality: 'normal',
   borderless: false,
 }
+
+const fileImportBuild = '文件导入 2'
+const environmentLabels = { develop: '开发版', trial: '体验版', release: '正式版' }
 
 const jobStates: Record<string, string> = {
   prepared: '预览已生成',
@@ -180,6 +185,7 @@ function formatWarnings(warnings: PrintPreview['warnings']): string {
 
 Page({
   data: {
+    ...privacyPromptData,
     connectionStatus: 'unpaired',
     connectionText: '未配对',
     connectionMessage: '',
@@ -192,6 +198,8 @@ Page({
     showDiagnostics: false,
     deviceInfo: '',
     networkLabel: '',
+    fileImportBuild,
+    privacyStatus: '',
     isHttp: false,
     pairingBusy: false,
     showPermissionSettings: false,
@@ -205,6 +213,7 @@ Page({
     assetSensitive: false,
     transferMessage: '',
     transferBusy: false,
+    selectingFile: false,
     uploading: false,
     uploadProgress: 0,
     conversionCanCancel: false,
@@ -237,6 +246,8 @@ Page({
     hasPrinter: false,
   },
 
+  ...privacyPromptActions,
+
   onLoad() {
     try {
       companion = getCompanion()
@@ -264,6 +275,7 @@ Page({
   },
 
   onUnload() {
+    releasePrivacyPrompt(this)
     visible = false
     pairEpoch++
     session = undefined
@@ -289,6 +301,17 @@ Page({
     const showDiagnostics = !this.data.showDiagnostics
     this.setData({ showDiagnostics })
     if (showDiagnostics) {
+      if (typeof wx.getAccountInfoSync === 'function') {
+        const environment = environmentLabels[wx.getAccountInfoSync().miniProgram.envVersion]
+        if (environment) this.setData({ fileImportBuild: `${fileImportBuild} · ${environment}` })
+      }
+      if (typeof wx.getPrivacySetting === 'function') {
+        this.setData({ privacyStatus: '' })
+        wx.getPrivacySetting({
+          success: ({ needAuthorization }) => this.setData({ privacyStatus: needAuthorization ? '微信等待本小程序隐私授权' : '微信当前未要求本小程序隐私授权' }),
+          fail: () => this.setData({ privacyStatus: '微信暂未返回隐私授权状态' }),
+        })
+      }
       wx.getNetworkType({
         success: ({ networkType }) => this.setData({ networkLabel: networkType }),
         fail: () => this.setData({ networkLabel: '未知' }),
@@ -582,32 +605,35 @@ Page({
   },
 
   selectChatFile() {
-    if (this.data.transferBusy || this.data.connectionStatus !== 'online') return
+    if (this.data.selectingFile || this.data.transferBusy || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
+    this.setData({ transferMessage: '', showPermissionSettings: false, selectingFile: true })
     wx.chooseMessageFile({
       type: 'all',
       count: 1,
       success: ({ tempFiles }) => {
-        const file = tempFiles[0]
-        if (file) this.setChosen({ path: file.path, name: file.name, size: file.size })
+        const file = tempFiles?.[0]
+        if (file?.path) this.setChosen({ path: file.path, name: file.name, size: file.size })
+        else this.setData({ transferMessage: '微信未返回聊天文件，请重新选择。（CHAT-EMPTY）' })
       },
-      fail: (error) => {
-        if (fromNetworkFailure(error).code !== 'CANCELLED') {
-          this.setData({ transferMessage: '聊天文件未能读取。请先在微信聊天中打开文件，下载完成后重试。' })
-        }
-      },
+      fail: (error) => this.showFileAccessFailure(error, 'chat'),
+      complete: () => this.setData({ selectingFile: false }),
     })
   },
 
   selectPhoto() {
-    if (this.data.transferBusy || this.data.connectionStatus !== 'online') return
+    if (this.data.selectingFile || this.data.transferBusy || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
+    this.setData({ transferMessage: '', showPermissionSettings: false, selectingFile: true })
     wx.chooseMedia({
       count: 1,
       mediaType: ['image'],
       sourceType: ['album', 'camera'],
       sizeType: ['original'],
       success: ({ tempFiles }) => {
-        const file = tempFiles[0]
-        if (!file) return
+        const file = tempFiles?.[0]
+        if (!file?.tempFilePath) {
+          this.setData({ transferMessage: '微信未返回照片文件，请重新选择。（MEDIA-EMPTY）' })
+          return
+        }
         const suffix = /\.([a-z0-9]+)$/i.exec(file.tempFilePath)?.[1].toLowerCase()
         this.setChosen({
           path: file.tempFilePath,
@@ -615,12 +641,14 @@ Page({
           size: file.size,
         })
       },
-      fail: (error) => {
-        if (fromNetworkFailure(error).code !== 'CANCELLED') {
-          this.setData({ transferMessage: '无法读取照片。请检查微信的相册和相机权限。', showPermissionSettings: true })
-        }
-      },
+      fail: (error) => this.showFileAccessFailure(error, 'media'),
+      complete: () => this.setData({ selectingFile: false }),
     })
+  },
+
+  showFileAccessFailure(error: WeChatFileError, source: 'chat' | 'media' | 'save') {
+    const failure = fileAccessFailure(error, source)
+    if (failure) this.setData({ transferMessage: failure.message, showPermissionSettings: failure.permission })
   },
 
   setChosen(file: ChosenFile) {
@@ -658,7 +686,7 @@ Page({
 
   async uploadSelected() {
     const file = chosen
-    if (!file || this.data.transferBusy || this.data.connectionStatus !== 'online') return
+    if (!file || this.data.selectingFile || this.data.transferBusy || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
     const password = this.data.password
     const sensitive = this.data.sensitive || this.data.passwordRequired
     if (this.data.passwordRequired && !password) {
@@ -697,7 +725,7 @@ Page({
     } catch (error) {
       const passwordError = error instanceof HubError && ['PDF_PASSWORD_REQUIRED', 'PDF_PASSWORD_INVALID'].includes(error.code)
       this.setData({
-        transferMessage: messageFrom(error),
+        transferMessage: `上传失败。${messageFrom(error)}`,
         ...(passwordError ? { passwordRequired: true, sensitive: true } : {}),
       })
     } finally {
@@ -882,13 +910,7 @@ Page({
       wx.saveImageToPhotosAlbum({
         filePath,
         success: () => this.setData({ transferMessage: '图片已保存到相册。', showPermissionSettings: false }),
-        fail: (error) => {
-          const permission = /permission|denied|auth/i.test(error.errMsg)
-          this.setData({
-            transferMessage: permission ? '请允许微信保存照片后重试。' : '微信未能保存此图片。可改用 JPG 或 PNG 后重试。',
-            showPermissionSettings: permission,
-          })
-        },
+        fail: (error) => this.showFileAccessFailure(error, 'save'),
       })
     }, asset.assetId)
   },

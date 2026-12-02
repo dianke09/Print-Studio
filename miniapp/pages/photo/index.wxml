@@ -1,12 +1,14 @@
-<view class="photo-workspace">
+<import src="../../templates/privacy-prompt.wxml" />
+<view class="photo-workspace {{taskLabel || status || busy ? 'with-activity' : ''}}">
+  <template is="filePrivacyPrompt" data="{{visible: privacyPromptVisible, message: privacyPromptMessage}}" />
   <view class="photo-header">
     <text class="title">照片工作台</text>
-    <text class="caption">调整尺寸、导出成片，也可生成按实际尺寸打印的相纸 PDF。</text>
+    <text class="caption">裁剪、调整尺寸，生成相纸 PDF。</text>
   </view>
 
   <view wx:if="{{connected && !presetsLoaded}}" class="panel">
     <text class="helper">{{loadingPresets ? '正在读取 Mac 上的照片规格。' : '无法读取 Mac 上的照片规格。'}}</text>
-    <button wx:if="{{!loadingPresets}}" class="button secondary" bindtap="loadPresets">重试连接</button>
+    <button wx:if="{{!loadingPresets}}" class="button secondary full" bindtap="loadPresets">重试连接</button>
   </view>
 
   <block wx:if="{{presetsLoaded}}">
@@ -24,13 +26,13 @@
         </view>
       </view>
       <text wx:else class="helper">选择 JPG、PNG 或 WebP。工作台中的原图和输出均作为敏感文件处理。</text>
-      <view class="actions">
-        <button class="button secondary grow" bindtap="choosePhoto" disabled="{{busy}}">相册或拍照</button>
+      <view class="actions source-actions">
+        <button class="button {{localPhotoPath ? 'secondary' : 'primary'}} grow" bindtap="choosePhoto" disabled="{{busy}}">相册或拍照</button>
         <button class="button secondary grow" bindtap="chooseChatPhoto" disabled="{{busy}}">聊天图片</button>
       </view>
 
       <block wx:if="{{localPhotoPath}}">
-        <view class="actions">
+        <view class="actions edit-actions">
           <button class="button secondary grow" bindtap="toggleCrop">{{showCrop ? '收起裁剪' : '裁剪'}}</button>
           <button class="button secondary grow" bindtap="rotatePhoto" disabled="{{busy}}">顺时针旋转 90°</button>
         </view>
@@ -40,14 +42,22 @@
             <button class="text-button" bindtap="resetCrop" disabled="{{busy}}">恢复全图</button>
           </view>
           <text class="helper">边界位置以原图宽高的百分比表示。</text>
-          <text class="field-label">左界 {{crop[0]}}%</text>
-          <slider value="{{crop[0]}}" min="{{0}}" max="{{crop[2] - 1}}" data-edge="0" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="裁剪左边界" />
-          <text class="field-label">右界 {{crop[2]}}%</text>
-          <slider value="{{crop[2]}}" min="{{crop[0] + 1}}" max="{{100}}" data-edge="2" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="裁剪右边界" />
-          <text class="field-label">上界 {{crop[1]}}%</text>
-          <slider value="{{crop[1]}}" min="{{0}}" max="{{crop[3] - 1}}" data-edge="1" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="裁剪上边界" />
-          <text class="field-label">下界 {{crop[3]}}%</text>
-          <slider value="{{crop[3]}}" min="{{crop[1] + 1}}" max="{{100}}" data-edge="3" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="裁剪下边界" />
+          <view class="range-row">
+            <view class="range-label"><text>左界</text><text class="range-value">{{crop[0]}}%</text></view>
+            <slider class="range-control" value="{{crop[0]}}" min="{{0}}" max="{{crop[2] - 1}}" data-edge="0" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#1E654C" block-size="20" aria-label="裁剪左边界" />
+          </view>
+          <view class="range-row">
+            <view class="range-label"><text>右界</text><text class="range-value">{{crop[2]}}%</text></view>
+            <slider class="range-control" value="{{crop[2]}}" min="{{crop[0] + 1}}" max="{{100}}" data-edge="2" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#1E654C" block-size="20" aria-label="裁剪右边界" />
+          </view>
+          <view class="range-row">
+            <view class="range-label"><text>上界</text><text class="range-value">{{crop[1]}}%</text></view>
+            <slider class="range-control" value="{{crop[1]}}" min="{{0}}" max="{{crop[3] - 1}}" data-edge="1" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#1E654C" block-size="20" aria-label="裁剪上边界" />
+          </view>
+          <view class="range-row">
+            <view class="range-label"><text>下界</text><text class="range-value">{{crop[3]}}%</text></view>
+            <slider class="range-control" value="{{crop[3]}}" min="{{crop[1] + 1}}" max="{{100}}" data-edge="3" bindchanging="changeCrop" bindchange="changeCrop" disabled="{{busy}}" activeColor="#1E654C" block-size="20" aria-label="裁剪下边界" />
+          </view>
         </view>
         <view class="form-grid">
           <label class="field">
@@ -56,7 +66,9 @@
           </label>
           <label class="field switch-field">
             <text class="field-label">水平镜像</text>
-            <switch color="#376653" checked="{{flip}}" bindchange="toggleFlip" disabled="{{busy}}" aria-label="水平镜像" />
+            <view class="switch-control">
+              <switch color="#1E654C" checked="{{flip}}" bindchange="toggleFlip" disabled="{{busy}}" aria-label="水平镜像" />
+            </view>
           </label>
         </view>
       </block>
@@ -109,7 +121,7 @@
           <text class="field-label">JPG 文件大小上限（KB，可留空）</text>
           <input class="input" data-field="maxKB" type="number" value="{{output.maxKB}}" bindinput="editOutput" disabled="{{busy}}" aria-label="JPG 文件大小上限" />
         </label>
-        <label class="field">
+        <label class="field color-field">
           <text class="field-label">底色</text>
           <picker range="{{backgrounds}}" range-key="label" value="{{backgroundIndex}}" bindchange="chooseBackground" disabled="{{busy}}" aria-label="照片底色">
             <view class="input picker">{{backgrounds[backgroundIndex].label}}</view>
@@ -119,17 +131,17 @@
           <text class="field-label">自定义底色</text>
           <input class="input" value="{{customBackground}}" maxlength="7" placeholder="#RRGGBB" bindinput="editBackground" disabled="{{busy}}" aria-label="自定义底色" />
         </label>
-        <view wx:if="{{mattingAvailable}}" class="actions">
+        <view wx:if="{{mattingAvailable}}" class="actions mask-actions">
           <button class="button secondary grow" bindtap="generateMask" disabled="{{busy}}">{{maskAssetId ? '重新提取人像' : '提取人像蒙版'}}</button>
           <label wx:if="{{maskAssetId}}" class="switch-inline">
             <text class="field-label">使用人像蒙版</text>
-            <switch color="#376653" checked="{{useMask}}" bindchange="toggleMask" disabled="{{busy}}" aria-label="使用人像蒙版" />
+            <switch color="#1E654C" checked="{{useMask}}" bindchange="toggleMask" disabled="{{busy}}" aria-label="使用人像蒙版" />
           </label>
         </view>
         <text wx:else class="helper estimate">Mac 未启用人像模型，底色仅应用于透明或留边区域。</text>
         <text wx:if="{{maskWarnings}}" class="notice">{{maskWarnings}}</text>
 
-        <view class="actions">
+        <view class="actions adjustment-actions">
           <button class="button secondary grow" bindtap="toggleAdjustments">{{showAdjustments ? '收起图像微调' : '图像微调'}}</button>
         </view>
         <view wx:if="{{showAdjustments}}" class="inset">
@@ -137,12 +149,12 @@
             <text class="field-label">图像微调</text>
             <button class="text-button" bindtap="resetAdjustments" disabled="{{busy}}">还原</button>
           </view>
-          <view wx:for="{{adjustmentNames}}" wx:key="field">
-            <text class="field-label">{{item.label}} {{adjustment[item.field]}}%</text>
-            <slider value="{{adjustment[item.field]}}" min="{{0}}" max="{{200}}" step="{{2}}" data-field="{{item.field}}" bindchange="editAdjustment" disabled="{{busy}}" activeColor="#376653" block-size="20" aria-label="{{item.label}}" />
+          <view wx:for="{{adjustmentNames}}" wx:key="field" class="range-row">
+            <view class="range-label"><text>{{item.label}}</text><text class="range-value">{{adjustment[item.field]}}%</text></view>
+            <slider class="range-control" value="{{adjustment[item.field]}}" min="{{0}}" max="{{200}}" step="{{2}}" data-field="{{item.field}}" bindchange="editAdjustment" disabled="{{busy}}" activeColor="#1E654C" block-size="20" aria-label="{{item.label}}" />
           </view>
         </view>
-        <button class="button primary full" bindtap="renderPhoto" disabled="{{busy}}">生成照片</button>
+        <button class="button {{renderResult && !renderNeedsUpdate ? 'secondary' : 'primary'}} full" bindtap="renderPhoto" disabled="{{busy}}">生成照片</button>
       </view>
 
       <view wx:if="{{renderResult}}" class="panel">
@@ -153,7 +165,7 @@
         <image wx:if="{{renderPreview}}" class="result-image" src="{{renderPreview}}" mode="aspectFit" bindtap="zoomRendered" aria-label="放大成片" />
         <view class="actions">
           <button class="button secondary grow" bindtap="previewRendered" disabled="{{busy}}">预览成片</button>
-          <button class="button secondary grow" bindtap="saveRendered" disabled="{{busy}}">保存到相册</button>
+          <button class="button {{!paperSizes.length && !renderNeedsUpdate ? 'primary' : 'secondary'}} grow" bindtap="saveRendered" disabled="{{busy}}">保存到相册</button>
         </view>
       </view>
 
@@ -206,17 +218,21 @@
             <input class="input" type="digit" data-field="gap" value="{{layout.gap}}" bindinput="editLayout" disabled="{{busy}}" aria-label="照片间距毫米" />
           </label>
         </view>
-        <view class="form-grid">
+        <view class="form-grid options-grid">
           <label class="field switch-field">
             <text class="field-label">允许旋转照片</text>
-            <switch color="#376653" checked="{{rotatePhotos}}" bindchange="togglePhotoRotation" disabled="{{busy}}" aria-label="允许旋转照片" />
+            <view class="switch-control">
+              <switch color="#1E654C" checked="{{rotatePhotos}}" bindchange="togglePhotoRotation" disabled="{{busy}}" aria-label="允许旋转照片" />
+            </view>
           </label>
           <label class="field switch-field">
             <text class="field-label">显示裁切线</text>
-            <switch color="#376653" checked="{{cutMarks}}" bindchange="toggleCutMarks" disabled="{{busy}}" aria-label="显示裁切线" />
+            <view class="switch-control">
+              <switch color="#1E654C" checked="{{cutMarks}}" bindchange="toggleCutMarks" disabled="{{busy}}" aria-label="显示裁切线" />
+            </view>
           </label>
         </view>
-        <button class="button primary full" bindtap="makeLayout" disabled="{{busy || renderNeedsUpdate}}">生成相纸 PDF</button>
+        <button class="button {{layoutResult || renderNeedsUpdate ? 'secondary' : 'primary'}} full" bindtap="makeLayout" disabled="{{busy || renderNeedsUpdate}}">生成相纸 PDF</button>
         <view wx:if="{{layoutResult}}" class="layout-result">
           <text class="field-label">{{layoutInfo}}</text>
           <text wx:if="{{layoutWarnings}}" class="notice">{{layoutWarnings}}</text>
@@ -224,7 +240,7 @@
           <image wx:if="{{layoutPreview}}" class="result-image sheet-image" src="{{layoutPreview}}" mode="aspectFit" bindtap="zoomLayout" aria-label="放大排版预览" />
           <view class="actions">
             <button class="button secondary grow" bindtap="previewLayout" disabled="{{busy}}">预览排版</button>
-            <button class="button secondary grow" bindtap="openLayout" disabled="{{busy}}">打开 PDF</button>
+            <button class="button primary grow" bindtap="openLayout" disabled="{{busy}}">打开 PDF</button>
           </view>
         </view>
       </view>
@@ -236,7 +252,7 @@
       <text wx:if="{{taskLabel}}" class="activity-line">{{taskLabel}}</text>
       <text wx:if="{{status}}" class="activity-line">{{status}}</text>
       <text wx:if="{{busy && !taskLabel && !status}}" class="activity-line">正在处理…</text>
-      <progress wx:if="{{uploadProgress >= 0}}" percent="{{uploadProgress}}" activeColor="#7EC5A4" backgroundColor="#4B695C" stroke-width="5" show-info />
+      <progress wx:if="{{uploadProgress >= 0}}" percent="{{uploadProgress}}" activeColor="#1E654C" backgroundColor="#DCE8DF" stroke-width="5" show-info />
     </view>
     <button wx:if="{{uploadProgress >= 0}}" class="activity-button" bindtap="abortUpload">取消上传</button>
     <button wx:elif="{{taskCanCancel}}" class="activity-button" bindtap="cancelTask" disabled="{{taskCancelBusy}}">取消任务</button>

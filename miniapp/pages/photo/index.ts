@@ -1,6 +1,8 @@
 import { Companion, confirm, getCompanion } from '../../services/connection'
 import { PhotoAdjustment, PhotoOperation, PhotoOutput, PhotoPaper, PhotoPreset, PhotoPresets, PhotoRecipe, PhotoResult, PhotoTask } from '../../services/photo'
-import { ChosenFile, fromNetworkFailure, HubError, LocalTransport, messageFrom } from '../../services/transport'
+import { ChosenFile, HubError, LocalTransport, messageFrom } from '../../services/transport'
+import { fileAccessFailure } from '../../services/file-access'
+import { privacyPromptActions, privacyPromptData, releasePrivacyPrompt } from '../../services/privacy'
 
 interface ActiveTask {
   id: string
@@ -92,6 +94,7 @@ function resultWarnings(result: PhotoResult): string {
 
 Page({
   data: {
+    ...privacyPromptData,
     connected: false,
     loadingPresets: false,
     presetsLoaded: false,
@@ -148,6 +151,8 @@ Page({
     layoutPreview: '',
   },
 
+  ...privacyPromptActions,
+
   onLoad() {
     try {
       const device = getCompanion()
@@ -182,6 +187,7 @@ Page({
   },
 
   onUnload() {
+    releasePrivacyPrompt(this)
     const current = session
     session = undefined
     if (!current) return
@@ -227,7 +233,7 @@ Page({
         const file = tempFiles[0]
         if (file) this.loadSource({ path: file.tempFilePath, name: '', size: file.size })
       },
-      fail: (error) => this.showPickerError(error),
+      fail: (error) => this.showPickerError(error, 'media'),
     })
   },
 
@@ -240,15 +246,13 @@ Page({
         const file = tempFiles[0]
         if (file) this.loadSource(file)
       },
-      fail: (error) => this.showPickerError(error),
+      fail: (error) => this.showPickerError(error, 'chat'),
     })
   },
 
-  showPickerError(error: { errMsg: string }) {
-    const message = fromNetworkFailure(error)
-    if (message.code !== 'CANCELLED') {
-      this.setData({ status: '未能读取照片。请检查微信的相册权限或聊天图片的下载状态。' })
-    }
+  showPickerError(error: { errMsg: string }, source: 'chat' | 'media' | 'save') {
+    const failure = fileAccessFailure(error, source)
+    if (failure) this.setData({ status: failure.message })
   },
 
   loadSource(file: ChosenFile) {
@@ -708,7 +712,7 @@ Page({
       wx.saveImageToPhotosAlbum({
         filePath: path,
         success: () => this.setData({ status: '照片已保存到相册。' }),
-        fail: () => this.setData({ status: '无法保存。请检查微信的相册权限。' }),
+        fail: (error) => this.showPickerError(error, 'save'),
       })
     })
   },

@@ -1,5 +1,6 @@
 import { Companion } from './connection'
 import { Asset } from './contracts'
+import { fileAccessFailure } from './file-access'
 
 export class HubError extends Error {
   constructor(public code: string, message: string, public status = 0) {
@@ -125,7 +126,10 @@ export class LocalTransport {
             reject(error)
           }
         },
-        fail: (error) => reject(fromNetworkFailure(error)),
+        fail: (error) => {
+          const local = fileAccessFailure(error, 'upload')
+          reject(local ? new HubError('FILE_ACCESS', local.message) : fromNetworkFailure(error))
+        },
       })
       task.onProgressUpdate(({ progress }) => onProgress(progress))
     })

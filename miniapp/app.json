@@ -2,9 +2,9 @@
   "pages": ["pages/index/index", "pages/photo/index", "pages/tools/index", "pages/library/index", "pages/settings/index"],
   "window": {
     "navigationBarTitleText": "轻印",
-    "navigationBarBackgroundColor": "#F7F8F5",
+    "navigationBarBackgroundColor": "#F3F6F3",
     "navigationBarTextStyle": "black",
-    "backgroundColor": "#F7F8F5",
+    "backgroundColor": "#F3F6F3",
     "backgroundTextStyle": "dark"
   },
   "style": "v2",

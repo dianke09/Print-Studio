@@ -1,20 +1,25 @@
+<import src="../../templates/privacy-prompt.wxml" />
 <view class="workbench">
+  <template is="filePrivacyPrompt" data="{{visible: privacyPromptVisible, message: privacyPromptMessage}}" />
   <view class="hero">
     <view class="hero-content">
-      <text class="hero-kicker">轻印 · 设备验证</text>
       <text class="hero-title">家庭打印工作台</text>
-      <text class="hero-caption">通过家庭 Wi-Fi 连接 Mac，预览文件和验证 AirPrint。</text>
+      <text class="hero-caption">在家庭 Wi-Fi 上连接 Mac</text>
     </view>
     <view class="hero-art" aria-hidden="true">
+      <view class="art-orbit"></view>
       <view class="art-sheet"><view class="art-rule"></view><view class="art-rule short"></view></view>
       <view class="art-printer"><view class="art-light"></view><view class="art-slot"></view></view>
-      <view class="art-output"></view>
+      <view class="art-output"><view class="art-rule"></view><view class="art-rule short"></view></view>
     </view>
   </view>
 
   <view class="card connection-card">
     <view class="card-heading">
-      <text class="card-title">连接到 Mac</text>
+      <view class="heading-label">
+        <view class="icon-tile connection-icon" aria-hidden="true"><view class="icon icon-monitor"></view></view>
+        <text class="card-title">连接到 Mac</text>
+      </view>
       <view class="status status-{{connectionStatus}}">
         <view class="status-dot"></view><text>{{connectionText}}</text>
       </view>
@@ -26,14 +31,14 @@
     </view>
     <text wx:else class="helper">在 Mac 上打开轻印 Hub，获取短时配对二维码。</text>
 
-    <view wx:if="{{pairingBusy}}" class="actions">
+    <view wx:if="{{pairingBusy}}" class="actions connection-actions">
       <button class="button secondary" bindtap="cancelPair">取消等待</button>
     </view>
-    <view wx:elif="{{!connectedAddress}}" class="actions">
+    <view wx:elif="{{!connectedAddress}}" class="actions connection-actions">
       <button class="button {{showManual ? 'secondary' : 'primary'}} grow" bindtap="scanPair">扫描配对二维码</button>
       <button class="button secondary" bindtap="toggleManual">{{showManual ? '收起手动配对' : '手动配对'}}</button>
     </view>
-    <view wx:else class="actions">
+    <view wx:else class="actions connection-actions">
       <button class="button secondary grow" bindtap="refreshConnection" disabled="{{connectionStatus === 'checking'}}">刷新连接</button>
       <button class="button secondary" bindtap="toggleManual" disabled="{{transferBusy || printBusy}}">{{showManual ? '收起手动配对' : '重新配对'}}</button>
     </view>
@@ -55,8 +60,13 @@
     </view>
 
     <text wx:if="{{connectionMessage}}" class="notice {{pairingBusy ? 'notice-progress' : ''}}" aria-live="polite">{{connectionMessage}}</text>
-    <button class="link" bindtap="toggleDiagnostics">{{showDiagnostics ? '收起诊断' : '连接诊断'}}</button>
+    <button class="link diagnostic-toggle" bindtap="toggleDiagnostics">
+      <text>{{showDiagnostics ? '收起诊断' : '连接诊断'}}</text>
+      <view class="chevron {{showDiagnostics ? 'chevron-up' : 'chevron-down'}}" aria-hidden="true"></view>
+    </button>
     <view wx:if="{{showDiagnostics}}" class="diagnostic">
+      <text class="helper">{{fileImportBuild}}</text>
+      <text wx:if="{{privacyStatus}}" class="helper">{{privacyStatus}}</text>
       <text wx:if="{{deviceInfo}}" class="helper">{{deviceInfo}}</text>
       <text wx:if="{{networkLabel}}" class="helper">手机网络 · {{networkLabel}}</text>
       <text class="diagnostic-item">确认手机和 Mac 在同一家庭 Wi-Fi。访客网络可能隔离设备。</text>
@@ -71,32 +81,19 @@
   </view>
 
   <view class="card">
-    <view class="card-heading"><text class="card-title">工作台</text></view>
-    <view class="actions">
-      <block wx:if="{{connectionStatus === 'online'}}">
-        <navigator class="button secondary grow" url="/pages/photo/index">编辑照片</navigator>
-        <navigator class="button secondary grow" url="/pages/tools/index">扫描与 PDF</navigator>
-        <navigator class="button secondary grow" url="/pages/library/index">文件与历史</navigator>
-      </block>
-      <navigator class="button secondary grow" url="/pages/settings/index">设置与隐私</navigator>
-    </view>
-    <text wx:if="{{connectionStatus !== 'online'}}" class="helper section-note">连接到 Mac 后可编辑照片、处理文档和查看文件。</text>
-  </view>
-
-  <view class="card">
     <view class="card-heading"><text class="card-title">文件传输</text></view>
     <text wx:if="{{connectionStatus !== 'online'}}" class="helper">连接到 Mac 后即可选择文件。</text>
     <block wx:else>
       <view class="source-grid">
-        <button class="source" bindtap="selectChatFile" disabled="{{transferBusy || pairingBusy}}">
-          <view class="file-symbol" aria-hidden="true"><view></view><view></view></view>
-          <text>聊天文件</text>
-          <text class="source-detail">PDF、TXT、图片；Office 需 Hub 支持</text>
+        <button class="source source-chat" hover-class="home-press" bindtap="selectChatFile" disabled="{{transferBusy || selectingFile || pairingBusy}}">
+          <view class="source-top" aria-hidden="true"><view class="icon-tile"><view class="icon icon-file"></view></view><view class="chevron"></view></view>
+          <text class="source-label">聊天文件</text>
+          <text class="source-detail">PDF、文档及图片</text>
         </button>
-        <button class="source" bindtap="selectPhoto" disabled="{{transferBusy || pairingBusy}}">
-          <view class="image-symbol" aria-hidden="true"><view></view></view>
-          <text>相册 / 拍照</text>
-          <text class="source-detail">选择原图</text>
+        <button class="source" hover-class="home-press" bindtap="selectPhoto" disabled="{{transferBusy || selectingFile || pairingBusy}}">
+          <view class="source-top" aria-hidden="true"><view class="icon-tile"><view class="icon icon-image"></view></view><view class="chevron"></view></view>
+          <text class="source-label">相册 / 拍照</text>
+          <text class="source-detail">导入照片原图</text>
         </button>
       </view>
 
@@ -107,7 +104,7 @@
             <text class="field-label">敏感文件</text>
             <text class="helper">请手动标记证件照等敏感内容。</text>
           </view>
-          <switch color="#17352D" checked="{{sensitive}}" disabled="{{transferBusy || pairingBusy || passwordRequired}}" aria-label="标记为敏感文件" bindchange="markSensitive" />
+          <switch color="#1E654C" checked="{{sensitive}}" disabled="{{transferBusy || pairingBusy || passwordRequired}}" aria-label="标记为敏感文件" bindchange="markSensitive" />
         </view>
         <label wx:if="{{passwordRequired}}" class="field password-field">
           <text class="field-label">PDF 密码</text>
@@ -115,7 +112,7 @@
         </label>
         <progress wx:if="{{uploading}}" percent="{{uploadProgress}}" activeColor="#376653" backgroundColor="#DDE4DF" stroke-width="5" show-info />
         <view class="actions">
-          <button class="button secondary grow" bindtap="uploadSelected" disabled="{{transferBusy || pairingBusy}}">{{uploading ? '正在上传' : '上传文件'}}</button>
+          <button class="button primary grow" bindtap="uploadSelected" disabled="{{transferBusy || selectingFile || pairingBusy}}">{{uploading ? '正在上传' : '上传文件'}}</button>
           <button wx:if="{{uploading}}" class="button secondary" bindtap="abortUpload">取消上传</button>
         </view>
       </view>
@@ -149,8 +146,32 @@
     <button wx:if="{{showPermissionSettings}}" class="link" bindtap="openWechatPermissions">微信小程序权限设置</button>
   </view>
 
+  <view class="card workbench-card">
+    <view class="card-heading"><text class="card-title">工作台</text></view>
+    <view wx:if="{{connectionStatus === 'online'}}" class="tools-grid">
+      <navigator class="tool-link" hover-class="home-press" url="/pages/photo/index">
+        <view class="icon-tile" aria-hidden="true"><view class="icon icon-image"></view></view>
+        <text>编辑照片</text>
+      </navigator>
+      <navigator class="tool-link" hover-class="home-press" url="/pages/tools/index">
+        <view class="icon-tile" aria-hidden="true"><view class="icon icon-scan"></view></view>
+        <text>扫描与 PDF</text>
+      </navigator>
+      <navigator class="tool-link" hover-class="home-press" url="/pages/library/index">
+        <view class="icon-tile" aria-hidden="true"><view class="icon icon-folder"></view></view>
+        <text>文件与历史</text>
+      </navigator>
+    </view>
+    <text wx:else class="helper">连接到 Mac 后可编辑照片、处理文档和查看文件。</text>
+    <navigator class="settings-link" hover-class="home-press" url="/pages/settings/index">
+      <view class="icon-tile" aria-hidden="true"><view class="icon icon-settings"></view></view>
+      <text class="settings-label">设置与隐私</text>
+      <view class="chevron" aria-hidden="true"></view>
+    </navigator>
+  </view>
+
   <view class="card">
-    <view class="card-heading"><text class="card-title">打印验证</text></view>
+    <view class="card-heading"><text class="card-title">打印与预览</text></view>
     <text wx:if="{{connectionStatus !== 'online'}}" class="helper">连接到 Mac 后查看系统打印队列。</text>
     <block wx:else>
       <view wx:if="{{hasPrinter}}" class="queues">

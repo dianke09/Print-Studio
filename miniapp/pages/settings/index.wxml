@@ -1,7 +1,7 @@
-<view class="photo-workspace">
-  <view class="photo-header">
-    <text class="title">设置与隐私</text>
-    <text class="caption">查看 Mac 的运行状态，管理本机连接和此设备的资料。</text>
+<view class="settings">
+  <view class="page-header">
+    <text class="page-title">设置与隐私</text>
+    <text class="page-caption">查看 Mac 的运行状态，管理本机连接和此设备的资料。</text>
   </view>
 
   <view wx:if="{{!paired}}" class="panel">
@@ -14,9 +14,9 @@
     <view class="panel">
       <view class="section-heading">
         <text class="section-title">Hub 状态</text>
-        <button class="text-button" bindtap="refreshStatus" disabled="{{busy}}">刷新状态</button>
+        <button class="button secondary heading-button" bindtap="refreshStatus" disabled="{{busy}}">刷新状态</button>
       </view>
-      <text class="helper address">{{connectedAddress}}</text>
+      <text class="address">{{connectedAddress}}</text>
       <block wx:if="{{status}}">
         <view class="facts">
           <view class="fact">
@@ -38,11 +38,11 @@
         </view>
         <text wx:if="{{status.storageLow}}" class="notice danger-note">Mac 存储空间不足，上传或处理文件可能失败。</text>
         <view class="status-lines">
-          <view class="status-line"><text>打印后台</text><text>{{status.workers.print ? '运行中' : '不可用'}}</text></view>
-          <view class="status-line"><text>文档处理</text><text>{{status.workers.documents ? '运行中' : '不可用'}}</text></view>
-          <view class="status-line"><text>资料维护</text><text>{{status.workers.maintenance ? '运行中' : '不可用'}}</text></view>
-          <view class="status-line"><text>人像抠图</text><text>{{status.mattingAvailable ? '可用' : '不可用'}}</text></view>
-          <view class="status-line"><text>设备扫描</text><text>{{status.deviceScanningAvailable ? '可用' : '不可用'}}</text></view>
+          <view class="status-line"><text>打印后台</text><text class="state-value {{status.workers.print ? 'is-ready' : ''}}">{{status.workers.print ? '运行中' : '不可用'}}</text></view>
+          <view class="status-line"><text>文档处理</text><text class="state-value {{status.workers.documents ? 'is-ready' : ''}}">{{status.workers.documents ? '运行中' : '不可用'}}</text></view>
+          <view class="status-line"><text>资料维护</text><text class="state-value {{status.workers.maintenance ? 'is-ready' : ''}}">{{status.workers.maintenance ? '运行中' : '不可用'}}</text></view>
+          <view class="status-line"><text>人像抠图</text><text class="state-value {{status.mattingAvailable ? 'is-ready' : ''}}">{{status.mattingAvailable ? '可用' : '不可用'}}</text></view>
+          <view class="status-line"><text>设备扫描</text><text class="state-value {{status.deviceScanningAvailable ? 'is-ready' : ''}}">{{status.deviceScanningAvailable ? '可用' : '不可用'}}</text></view>
         </view>
       </block>
       <text wx:elif="{{busy}}" class="helper estimate">正在联系 Mac…</text>
@@ -62,7 +62,7 @@
       <view class="cleanup-items">
         <view wx:for="{{cleanupOptions}}" wx:key="scope" class="cleanup-row">
           <text class="field-label">{{item.label}}</text>
-          <button class="button secondary" data-scope="{{item.scope}}" bindtap="previewCleanup" disabled="{{busy}}" aria-label="{{'预览清理' + item.label}}">预览清理</button>
+          <button class="button secondary row-button" data-scope="{{item.scope}}" bindtap="previewCleanup" disabled="{{busy}}" aria-label="{{'预览清理' + item.label}}">预览清理</button>
         </view>
       </view>
       <view wx:if="{{preview}}" class="inset" aria-live="polite">
@@ -78,7 +78,7 @@
       <text wx:if="{{cleanupOutcome}}" class="notice" aria-live="polite">{{cleanupOutcome}}</text>
     </view>
 
-    <view class="panel">
+    <view class="panel access-panel">
       <view class="section-heading"><text class="section-title">设备授权</text></view>
       <text class="helper">撤销后，这台手机需重新配对才能访问 Mac 上的 Hub。</text>
       <button class="button danger full" bindtap="revokeDevice" disabled="{{busy}}">撤销此设备授权</button>

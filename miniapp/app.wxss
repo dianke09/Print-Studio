@@ -1,13 +1,15 @@
 page {
   min-height: 100%;
-  color: #202724;
-  background: #f7f8f5;
-  font-size: 30rpx;
+  color: #153830;
+  background: #f3f6f3;
+  font-size: 28rpx;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
 view,
 button,
+label,
+navigator,
 input,
 textarea {
   box-sizing: border-box;
@@ -15,4 +17,93 @@ textarea {
 
 button::after {
   border: 0;
+}
+
+.file-privacy-backdrop {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32rpx;
+  background: rgba(17, 43, 34, 0.52);
+}
+
+.file-privacy-dialog {
+  width: 100%;
+  max-width: 620rpx;
+  padding: 32rpx;
+  border: 1rpx solid #dfe8e1;
+  border-radius: 28rpx;
+  color: #153830;
+  background: #fff;
+  box-shadow: 0 14rpx 48rpx rgba(17, 43, 34, 0.24);
+}
+
+.file-privacy-title {
+  display: block;
+  font-size: 36rpx;
+  font-weight: 700;
+}
+
+.file-privacy-text, .file-privacy-message {
+  display: block;
+  margin-top: 16rpx;
+  color: #536960;
+  font-size: 28rpx;
+  line-height: 1.5;
+}
+
+.file-privacy-link {
+  display: flex;
+  align-items: center;
+  width: auto;
+  min-height: 88rpx;
+  margin: 4rpx 0 0;
+  padding: 0;
+  text-align: left;
+  color: #1e654c;
+  background: transparent;
+  font-size: 27rpx;
+  font-weight: 650;
+}
+
+.file-privacy-actions {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 14rpx;
+}
+
+.file-privacy-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 88rpx;
+  margin: 0;
+  padding: 8rpx 12rpx;
+  border: 1rpx solid #dfe8e1;
+  border-radius: 16rpx;
+  color: #153830;
+  background: #f3f7f3;
+  font-size: 28rpx;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.file-privacy-primary {
+  color: #fff;
+  border-color: #1e654c;
+  background: #1e654c;
+}
+
+@media (max-width: 374px) {
+  .file-privacy-button,
+  .file-privacy-link {
+    min-height: 44px;
+  }
 }

@@ -1,3 +1,6 @@
 {
-  "navigationBarTitleText": "照片工作台"
+  "navigationBarTitleText": "照片工作台",
+  "navigationBarBackgroundColor": "#F3F6F3",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F3F6F3"
 }

@@ -1,0 +1,15 @@
+<template name="filePrivacyPrompt">
+  <view wx:if="{{visible}}" class="file-privacy-backdrop">
+    <view class="file-privacy-dialog">
+      <text class="file-privacy-title">小程序隐私授权</text>
+      <text class="file-privacy-text">请阅读轻印的隐私保护指引。同意后，微信会继续本次文件或照片操作。</text>
+      <button class="file-privacy-link" bindtap="readFilePrivacyGuide">查看隐私保护指引</button>
+      <text wx:if="{{message}}" class="file-privacy-message" aria-live="polite">{{message}}</text>
+      <view class="file-privacy-actions">
+        <button class="file-privacy-button" bindtap="rejectFilePrivacy">暂不同意</button>
+        <button class="file-privacy-button file-privacy-primary" id="print-studio-agree-privacy"
+          open-type="agreePrivacyAuthorization" bindagreeprivacyauthorization="acceptFilePrivacy">同意并继续</button>
+      </view>
+    </view>
+  </view>
+</template>

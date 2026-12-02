@@ -1,6 +1,8 @@
 import { Companion, confirm, getCompanion } from '../../services/connection'
 import { ConversionTask } from '../../services/contracts'
-import { ChosenFile, fromNetworkFailure, HubError, LocalTransport, messageFrom } from '../../services/transport'
+import { ChosenFile, HubError, LocalTransport, messageFrom } from '../../services/transport'
+import { fileAccessFailure } from '../../services/file-access'
+import { privacyPromptActions, privacyPromptData, releasePrivacyPrompt } from '../../services/privacy'
 
 type Source = 'scan' | 'pdf' | 'images'
 type Corner = [number, number]
@@ -158,6 +160,7 @@ function numberField(value: string, label: string, minimum: number, maximum: num
 
 Page({
   data: {
+    ...privacyPromptData,
     connected: false,
     mode: 'scan' as ToolOperation,
     actionIndex: 0,
@@ -199,6 +202,8 @@ Page({
     previewCount: 0,
   },
 
+  ...privacyPromptActions,
+
   onLoad() {
     try {
       const device = getCompanion()
@@ -233,6 +238,7 @@ Page({
   },
 
   onUnload() {
+    releasePrivacyPrompt(this)
     const current = session
     session = undefined
     if (!current) return
@@ -279,7 +285,7 @@ Page({
           return { path: file.tempFilePath, name: '图片-' + (this.data.files.length + i + 1) + '.' + extension, size: file.size }
         }))
       },
-      fail: (error) => this.pickerError(error),
+      fail: (error) => this.pickerError(error, 'media'),
     })
   },
 
@@ -293,14 +299,13 @@ Page({
       success: ({ tempFiles }) => {
         if (session === current && this.data.source === 'pdf') this.addFiles(tempFiles)
       },
-      fail: (error) => this.pickerError(error),
+      fail: (error) => this.pickerError(error, 'chat'),
     })
   },
 
-  pickerError(error: { errMsg: string }) {
-    if (fromNetworkFailure(error).code !== 'CANCELLED') {
-      this.setData({ status: '未能读取文件。请检查相册权限或确认微信聊天文件已下载。' })
-    }
+  pickerError(error: { errMsg: string }, source: 'chat' | 'media' | 'save') {
+    const failure = fileAccessFailure(error, source)
+    if (failure) this.setData({ status: failure.message })
   },
 
   addFiles(selected: ChosenFile[]) {
@@ -637,7 +642,7 @@ Page({
       } else {
         wx.saveImageToPhotosAlbum({ filePath: path,
           success: () => { if (session === current) this.setData({ status: '图片已保存到相册。' }) },
-          fail: () => { if (session === current) this.setData({ status: '无法保存图片，请检查微信的相册权限。' }) } })
+          fail: (error) => { if (session === current) this.pickerError(error, 'save') } })
       }
     } catch (error) {
       if (session === current) this.setData({ status: messageFrom(error) })

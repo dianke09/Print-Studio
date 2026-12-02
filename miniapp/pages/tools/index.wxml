@@ -1,13 +1,15 @@
-<view class="photo-workspace">
-  <view class="photo-header">
+<import src="../../templates/privacy-prompt.wxml" />
+<view class="tools-workspace {{taskLabel || status || busy ? 'workspace-with-activity' : ''}}">
+  <template is="filePrivacyPrompt" data="{{visible: privacyPromptVisible, message: privacyPromptMessage}}" />
+  <view class="tools-header">
     <text class="title">扫描与 PDF</text>
-    <text class="caption">把照片生成扫描 PDF，或在 Mac 上处理已有文档。</text>
+    <text class="caption">把纸质文件扫描成 PDF，或合并、拆分和转换已有文件。</text>
   </view>
 
   <block wx:if="{{connected}}">
-    <view class="actions">
-      <button class="button grow {{mode === 'scan' ? 'primary' : 'secondary'}}" data-mode="scan" bindtap="chooseMode" disabled="{{busy}}">拍照扫描</button>
-      <button class="button grow {{mode === 'pdf' ? 'primary' : 'secondary'}}" data-mode="pdf" bindtap="chooseMode" disabled="{{busy}}">PDF 工具</button>
+    <view class="mode-switch">
+      <button class="button mode-option {{mode === 'scan' ? 'mode-active' : ''}}" data-mode="scan" bindtap="chooseMode" disabled="{{busy}}">拍照扫描</button>
+      <button class="button mode-option {{mode === 'pdf' ? 'mode-active' : ''}}" data-mode="pdf" bindtap="chooseMode" disabled="{{busy}}">PDF 工具</button>
     </view>
 
     <view class="panel">
@@ -20,25 +22,25 @@
       </label>
       <text class="helper estimate">最多 {{maxFiles}} 个文件，每个最大 50 MB。文件作为敏感资料传送。</text>
       <view wx:for="{{files}}" wx:key="id" class="source-row">
-        <view class="section-heading source-meta">
+        <view class="source-meta">
           <image wx:if="{{source !== 'pdf'}}" class="source-thumbnail" mode="aspectFill" src="{{item.path}}" />
           <text class="source-name">{{index + 1}}. {{item.name}}{{item.pageCount ? ' · ' + item.pageCount + ' 页' : ''}}</text>
         </view>
         <view class="actions file-actions">
-          <button wx:if="{{mode === 'scan'}}" class="button secondary" data-index="{{index}}" bindtap="openGuide" disabled="{{busy}}">四角与滤镜</button>
+          <button wx:if="{{mode === 'scan'}}" class="button secondary guide-action" data-index="{{index}}" bindtap="openGuide" disabled="{{busy}}">四角与滤镜</button>
           <button class="button secondary" data-index="{{index}}" data-direction="up" bindtap="changeFile" disabled="{{busy || index === 0}}">上移</button>
           <button class="button secondary" data-index="{{index}}" data-direction="down" bindtap="changeFile" disabled="{{busy || index === files.length - 1}}">下移</button>
           <button class="button secondary" data-index="{{index}}" data-direction="remove" bindtap="changeFile" disabled="{{busy}}">移除</button>
         </view>
       </view>
-      <view class="actions">
+      <view class="actions source-actions">
         <button wx:if="{{source === 'pdf'}}" class="button secondary grow" bindtap="choosePdfs" disabled="{{busy || files.length >= maxFiles}}">从聊天选择 PDF</button>
         <button wx:else class="button secondary grow" bindtap="chooseImages" disabled="{{busy || files.length >= maxFiles}}">拍照或从相册添加</button>
         <button wx:if="{{source === 'pdf' && files.length && action !== 'merge'}}" class="button secondary" bindtap="inspectPages" disabled="{{busy}}">上传并读取页数</button>
       </view>
     </view>
 
-    <view wx:if="{{guide}}" class="panel">
+    <view wx:if="{{guide}}" class="panel guide-panel">
       <view class="section-heading">
         <text class="section-title">编辑扫描页</text>
         <button class="text-button" bindtap="closeGuide">收起</button>
@@ -61,10 +63,14 @@
           <view class="input picker">{{guideCorner + 1}}. {{cornerLabels[guideCorner]}}</view>
         </picker>
       </label>
-      <text class="field-label">水平位置</text>
-      <slider min="{{0}}" max="{{100}}" value="{{guide.corners[guideCorner][0] * 100}}" show-value data-axis="0" bindchanging="editCorner" bindchange="editCorner" disabled="{{busy}}" aria-label="角的水平位置" />
-      <text class="field-label">垂直位置</text>
-      <slider min="{{0}}" max="{{100}}" value="{{guide.corners[guideCorner][1] * 100}}" show-value data-axis="1" bindchanging="editCorner" bindchange="editCorner" disabled="{{busy}}" aria-label="角的垂直位置" />
+      <view class="slider-field">
+        <text class="field-label">水平位置</text>
+        <slider min="{{0}}" max="{{100}}" value="{{guide.corners[guideCorner][0] * 100}}" show-value data-axis="0" bindchanging="editCorner" bindchange="editCorner" disabled="{{busy}}" aria-label="角的水平位置" activeColor="#1E654C" backgroundColor="#DFE8E1" block-size="20" />
+      </view>
+      <view class="slider-field">
+        <text class="field-label">垂直位置</text>
+        <slider min="{{0}}" max="{{100}}" value="{{guide.corners[guideCorner][1] * 100}}" show-value data-axis="1" bindchanging="editCorner" bindchange="editCorner" disabled="{{busy}}" aria-label="角的垂直位置" activeColor="#1E654C" backgroundColor="#DFE8E1" block-size="20" />
+      </view>
       <view class="form-grid">
         <label class="field">
           <text class="field-label">滤镜</text>
@@ -140,21 +146,21 @@
           </label>
         </view>
       </block>
-      <button class="button primary full" bindtap="submitTool" disabled="{{busy}}">{{mode === 'scan' ? '生成扫描 PDF' : actionLabels[actionIndex]}}</button>
+      <button class="button primary full submit" bindtap="submitTool" disabled="{{busy}}">{{mode === 'scan' ? '生成扫描 PDF' : actionLabels[actionIndex]}}</button>
     </view>
 
     <view wx:if="{{resultAssets.length}}" class="panel">
       <view class="section-heading"><text class="section-title">输出文件</text></view>
       <text wx:if="{{warnings}}" class="notice">{{warnings}}</text>
       <view wx:for="{{resultAssets}}" wx:key="assetId" class="source-row">
-        <text class="field-label">{{index + 1}}. {{item.mime === 'application/pdf' ? 'PDF · ' + item.pageCount + ' 页' : '图片 · ' + item.widthPx + ' × ' + item.heightPx + ' px'}} · {{item.sizeLabel}}</text>
+        <text class="field-label result-meta">{{index + 1}}. {{item.mime === 'application/pdf' ? 'PDF · ' + item.pageCount + ' 页' : '图片 · ' + item.widthPx + ' × ' + item.heightPx + ' px'}} · {{item.sizeLabel}}</text>
         <view class="actions">
           <button class="button secondary grow" data-index="{{index}}" data-action="preview" bindtap="openResult" disabled="{{busy}}">预览</button>
-          <button class="button secondary grow" data-index="{{index}}" data-action="export" bindtap="openResult" disabled="{{busy}}">{{item.mime === 'application/pdf' ? '打开并分享 PDF' : '保存到相册'}}</button>
+          <button class="button secondary grow result-export" data-index="{{index}}" data-action="export" bindtap="openResult" disabled="{{busy}}">{{item.mime === 'application/pdf' ? '打开并分享 PDF' : '保存到相册'}}</button>
         </view>
         <block wx:if="{{previewPath && previewId === item.assetId}}">
           <image class="result-image" src="{{previewPath}}" mode="aspectFit" bindtap="zoomPreview" aria-label="放大输出预览" />
-          <view wx:if="{{previewCount > 1}}" class="actions">
+          <view wx:if="{{previewCount > 1}}" class="actions preview-pager">
             <button class="button secondary" data-step="-1" bindtap="turnPreview" disabled="{{busy || previewPage <= 1}}">上一页</button>
             <text class="helper pager-summary">{{previewPage}} / {{previewCount}}</text>
             <button class="button secondary" data-step="1" bindtap="turnPreview" disabled="{{busy || previewPage >= previewCount}}">下一页</button>
@@ -163,13 +169,17 @@
       </view>
     </view>
   </block>
+  <view wx:else class="panel empty-state">
+    <text class="section-title">等待连接 Hub</text>
+    <text class="helper">请先在首页连接 Mac 上的 Hub。</text>
+  </view>
 
   <view wx:if="{{taskLabel || status || busy}}" class="activity" aria-live="polite">
     <view class="activity-copy">
       <text wx:if="{{taskLabel}}" class="activity-line">{{taskLabel}}</text>
       <text wx:if="{{status}}" class="activity-line">{{status}}</text>
       <text wx:if="{{busy && !taskLabel && !status}}" class="activity-line">正在处理…</text>
-      <progress wx:if="{{progress >= 0}}" percent="{{progress}}" activeColor="#7EC5A4" backgroundColor="#4B695C" stroke-width="5" show-info />
+      <progress wx:if="{{progress >= 0}}" percent="{{progress}}" activeColor="#1E654C" backgroundColor="#DFE8E1" stroke-width="5" show-info />
     </view>
     <button wx:if="{{progress >= 0}}" class="activity-button" bindtap="abortUpload">取消上传</button>
     <button wx:elif="{{cancelable}}" class="activity-button" bindtap="cancel" disabled="{{cancelling}}">取消任务</button>
