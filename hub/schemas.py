@@ -89,6 +89,16 @@ class HealthResult(BaseModel):
     transport: Literal["http", "https"]
 
 
+class PrinterDiscovery(BaseModel):
+    state: Literal["ready", "empty", "unavailable", "error"]
+    code: Literal["CUPS_NO_QUEUES", "CUPS_NOT_MACOS", "CUPS_QUERY_FAILED"] | None
+
+
+class PrinterInventoryResult(BaseModel):
+    printers: list[dict]
+    discovery: PrinterDiscovery
+
+
 class PairResult(BaseModel):
     sessionId: Id
     pollToken: str

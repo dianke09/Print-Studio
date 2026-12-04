@@ -16,6 +16,8 @@ CHARSET_TAG = 0x47
 LANGUAGE_TAG = 0x48
 MIME_TAG = 0x49
 INTEGER_TAG = 0x21
+CUPS_GET_PRINTERS = 0x4002
+NOT_FOUND = 0x0406
 
 Attribute = tuple[int, str, str | int]
 Decoded = dict[str, list[str | int | bool]]
@@ -51,11 +53,15 @@ def encode_request(operation: int, attributes: Iterable[Attribute]) -> bytes:
     return bytes(payload)
 
 
-def decode_job_groups(payload: bytes, group_tag: int = 0x02) -> list[Decoded]:
+def decode_job_groups(payload: bytes, group_tag: int = 0x02, *, empty_on_not_found: bool = False) -> list[Decoded]:
     if len(payload) < 9:
         raise ValueError("Truncated IPP response")
     _, _, status, request_id = struct.unpack_from(">BBHI", payload)
-    if status >= 0x100 or request_id != 1:
+    if request_id != 1:
+        raise ValueError("IPP response did not confirm the query")
+    if status == NOT_FOUND and empty_on_not_found:
+        return []
+    if status >= 0x100:
         raise ValueError("IPP response did not confirm the query")
     offset = 8
     groups: list[Decoded] = []
@@ -133,11 +139,11 @@ def read_jobs(
     return _request(path, operation, attributes, 0x02)
 
 
-def read_printer(queue: str) -> Decoded:
+def read_printer(queue: str, *, timeout: float = 3) -> Decoded:
     path = "/printers/" + quote(queue, safe="")
     wanted = [
         "printer-state", "printer-state-reasons", "printer-is-accepting-jobs",
-        "printer-make-and-model", "printer-firmware-name", "printer-firmware-string-version",
+        "printer-info", "printer-make-and-model", "printer-firmware-name", "printer-firmware-string-version",
         "media-supported", "media-type-supported", "media-source-supported",
         "sides-supported", "print-color-mode-supported", "print-quality-supported",
         "copies-supported", "print-scaling-supported", "printer-resolution-supported",
@@ -147,16 +153,28 @@ def read_printer(queue: str) -> Decoded:
     for name in wanted:
         attribute_name = "requested-attributes" if name == wanted[0] else ""
         attributes.append((KEYWORD_TAG, attribute_name, name))
-    groups = _request(path, 0x000B, attributes, 0x04)
+    groups = _request(path, 0x000B, attributes, 0x04, timeout=timeout)
     result = groups[0] if len(groups) == 1 else {}
     return {key: value for key, value in result.items() if key in wanted}
 
 
+def read_printers(user: str, *, timeout: float = 3) -> list[Decoded]:
+    return _request("/", CUPS_GET_PRINTERS, [
+        (NAME_TAG, "requesting-user-name", user),
+        (KEYWORD_TAG, "requested-attributes", "printer-name"),
+        (KEYWORD_TAG, "", "device-uri"),
+        (KEYWORD_TAG, "", "printer-info"),
+        (KEYWORD_TAG, "", "printer-state"),
+        (KEYWORD_TAG, "", "printer-is-accepting-jobs"),
+    ], 0x04, empty_on_not_found=True, timeout=timeout)
+
+
 def _request(
-    path: str, operation: int, attributes: list[Attribute], group_tag: int,
+    path: str, operation: int, attributes: list[Attribute], group_tag: int, *,
+    empty_on_not_found: bool = False, timeout: float = 3,
 ) -> list[Decoded]:
     payload = encode_request(operation, attributes)
-    connection = LocalCUPSConnection("localhost", timeout=3)
+    connection = LocalCUPSConnection("localhost", timeout=timeout)
     try:
         connection.request("POST", path, payload, {"Content-Type": "application/ipp"})
         response = connection.getresponse()
@@ -165,6 +183,6 @@ def _request(
         response_data = response.read(MAX_RESPONSE_BYTES + 1)
         if len(response_data) > MAX_RESPONSE_BYTES:
             raise ValueError("Local CUPS IPP response exceeds the limit")
-        return decode_job_groups(response_data, group_tag)
+        return decode_job_groups(response_data, group_tag, empty_on_not_found=empty_on_not_found)
     finally:
         connection.close()

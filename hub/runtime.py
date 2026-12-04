@@ -156,6 +156,7 @@ class Runtime:
         }
 
     def diagnostics(self) -> dict:
+        inventory = self.printing.printer_inventory()
         return {
             "hubId": self.hub_id,
             "platform": platform.system(),
@@ -167,7 +168,8 @@ class Runtime:
             "freeBytes": shutil.disk_usage(self.store.directory).free,
             "printWorker": self.threads[0].is_alive(),
             "maintenanceMode": self.maintenance_mode(),
-            "printers": self.printing.list_printers(),
+            "printers": inventory["printers"],
+            "printerDiscovery": inventory["discovery"],
             "libreOfficePresent": bool(shutil.which("soffice") or Path(
                 "/Applications/LibreOffice.app/Contents/MacOS/soffice",
             ).is_file()),

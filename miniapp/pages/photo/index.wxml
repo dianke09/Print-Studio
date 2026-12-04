@@ -17,6 +17,21 @@
         <text class="section-title">原图</text>
         <text wx:if="{{localPhotoName}}" class="photo-name">{{localPhotoName}}</text>
       </view>
+      <view wx:if="{{photoQueue.length}}" class="queue-heading">
+        <text class="helper">已选 {{photoQueue.length}} / {{photoLimit}} 张</text>
+        <button class="text-button remove-photo" bindtap="removePhoto" disabled="{{busy}}">移除当前照片</button>
+      </view>
+      <scroll-view wx:if="{{photoQueue.length > 1}}" class="photo-queue" scroll-x scroll-into-view="{{'workspace-photo-' + activePhotoId}}">
+        <view class="photo-queue-track">
+          <button wx:for="{{photoQueue}}" wx:key="id" class="photo-tile {{activePhotoId === item.id ? 'photo-tile-active' : ''}}"
+            id="{{'workspace-photo-' + item.id}}" data-id="{{item.id}}" bindtap="switchPhoto" disabled="{{busy}}"
+            aria-label="{{(activePhotoId === item.id ? '当前照片 ' : '编辑照片 ') + (index + 1) + ' ' + item.name}}">
+            <image class="photo-thumb" src="{{item.path}}" mode="aspectFill" lazy-load aria-hidden="true" />
+            <text class="photo-tile-label">{{index + 1}}{{activePhotoId === item.id ? ' · 当前' : ''}}</text>
+          </button>
+        </view>
+      </scroll-view>
+      <text wx:if="{{photoQueue.length > 1}}" class="helper queue-caption">点选一张编辑，每张照片的设置会单独保留。</text>
       <view wx:if="{{localPhotoPath}}" class="photo-stage">
         <view class="crop-canvas" style="width: {{canvasWidth}}rpx;">
           <image class="source-image" src="{{localPhotoPath}}" mode="widthFix" aria-label="原图裁剪预览" />
@@ -27,8 +42,8 @@
       </view>
       <text wx:else class="helper">选择 JPG、PNG 或 WebP。工作台中的原图和输出均作为敏感文件处理。</text>
       <view class="actions source-actions">
-        <button class="button {{localPhotoPath ? 'secondary' : 'primary'}} grow" bindtap="choosePhoto" disabled="{{busy}}">相册或拍照</button>
-        <button class="button secondary grow" bindtap="chooseChatPhoto" disabled="{{busy}}">聊天图片</button>
+        <button class="button {{localPhotoPath ? 'secondary' : 'primary'}} grow" bindtap="choosePhoto" disabled="{{busy || photoQueue.length >= photoLimit}}">相册或拍照</button>
+        <button class="button secondary grow" bindtap="chooseChatPhoto" disabled="{{busy || photoQueue.length >= photoLimit}}">聊天图片</button>
       </view>
 
       <block wx:if="{{localPhotoPath}}">

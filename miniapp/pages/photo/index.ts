@@ -10,18 +10,30 @@ interface ActiveTask {
   request?: object
 }
 
+interface SelectedPhoto extends ChosenFile {
+  id: number
+  canvasWidth: number
+  assetId?: string
+  draft?: PhotoDraft
+}
+
 interface PhotoSession {
   device: Companion
   transport: LocalTransport
   visible: boolean
-  source?: ChosenFile
-  sourceAssetId?: string
+  photos: SelectedPhoto[]
+  nextPhotoId: number
+  defaultPaperIndex: number
+  source?: SelectedPhoto
   active?: ActiveTask
   timer?: ReturnType<typeof setTimeout>
   upload?: WechatMiniprogram.UploadTask
   temporaryFiles: Set<string>
 }
 
+const photoLimit = 10
+const maxPhotoSize = 50 * 1024 * 1024
+const photoExtension = /\.(jpe?g|png|webp)$/i
 const cleartextHeaders = { 'X-PrintStudio-Allow-Cleartext': 'once' }
 const units = ['mm', 'px'] as const
 const formats = ['jpeg', 'png'] as const
@@ -56,6 +68,83 @@ const adjustmentNames: { field: PhotoAdjustment; label: string }[] = [
 ]
 const neutralAdjustments = { brightness: 100, contrast: 100, saturation: 100, sharpness: 100 }
 const fullCrop = [0, 0, 100, 100]
+
+function newPhotoDraft(paperIndex: number) {
+  return {
+    crop: [...fullCrop],
+    showCrop: false,
+    rotation: 0,
+    flip: false,
+    showAdjustments: false,
+    adjustment: { ...neutralAdjustments },
+    presetIndex: 0,
+    paperIndex,
+    maskAssetId: '',
+    useMask: false,
+    maskWarnings: '',
+    backgroundIndex: 0,
+    customBackground: '#FFFFFF',
+    output: { width: '25', height: '35', dpi: '300', maxKB: '' },
+    unitIndex: 0,
+    formatIndex: 0,
+    resizeIndex: 0,
+    renderResult: null as PhotoResult | null,
+    renderInfo: '',
+    renderWarnings: '',
+    renderPreview: '',
+    renderNeedsUpdate: false,
+    layout: { width: '25', height: '35', count: '4', top: '3', right: '3', bottom: '3', left: '3', gap: '2' },
+    orientationIndex: 0,
+    rotatePhotos: true,
+    cutMarks: true,
+    layoutResult: null as PhotoResult | null,
+    layoutInfo: '',
+    layoutWarnings: '',
+    layoutPreview: '',
+  }
+}
+
+type PhotoDraft = ReturnType<typeof newPhotoDraft>
+
+const draftFields = Object.keys(newPhotoDraft(0)) as (keyof PhotoDraft)[]
+
+function copyPhotoDraft(data: PhotoDraft): PhotoDraft {
+  const draft = Object.fromEntries(draftFields.map((key) => [key, data[key]])) as PhotoDraft
+  return {
+    ...draft,
+    crop: [...draft.crop],
+    adjustment: { ...draft.adjustment },
+    output: { ...draft.output },
+    layout: { ...draft.layout },
+  }
+}
+
+function readPhoto(file: ChosenFile): Promise<Omit<SelectedPhoto, 'id'> | undefined> {
+  if (!Number.isFinite(file.size) || file.size <= 0 || file.size > maxPhotoSize) return Promise.resolve(undefined)
+  return new Promise((resolve) => {
+    wx.getImageInfo({
+      src: file.path,
+      success: ({ width, height, type, orientation }) => {
+        const reported = type?.toLowerCase() || photoExtension.exec(file.name || file.path)?.[1].toLowerCase()
+        if (!reported || !/^(jpe?g|png|webp)$/.test(reported) || !Number.isFinite(width + height) || width <= 0 || height <= 0) {
+          resolve(undefined)
+          return
+        }
+        const extension = reported === 'jpeg' ? 'jpg' : reported
+        const supplied = photoExtension.exec(file.name)?.[1].toLowerCase()
+        const name = supplied === extension || (supplied === 'jpeg' && extension === 'jpg')
+          ? file.name : (file.name.replace(/\.[^./\\]+$/, '') || '照片') + '.' + extension
+        const aspect = /^(left|right)/.test(orientation) ? height / width : width / height
+        resolve({
+          ...file,
+          name,
+          canvasWidth: Math.max(160, Math.min(560, Math.round(500 * aspect))),
+        })
+      },
+      fail: () => resolve(undefined),
+    })
+  })
+}
 
 let session: PhotoSession | undefined
 
@@ -95,6 +184,7 @@ function resultWarnings(result: PhotoResult): string {
 Page({
   data: {
     ...privacyPromptData,
+    ...newPhotoDraft(0),
     connected: false,
     loadingPresets: false,
     presetsLoaded: false,
@@ -104,51 +194,24 @@ Page({
     taskCanCancel: false,
     taskCancelBusy: false,
     taskLabel: '',
+    photoLimit,
+    photoQueue: [] as Pick<SelectedPhoto, 'id' | 'path' | 'name'>[],
+    activePhotoId: 0,
     localPhotoPath: '',
     localPhotoName: '',
     canvasWidth: 480,
-    crop: [...fullCrop],
-    showCrop: false,
-    rotation: 0,
-    flip: false,
-    showAdjustments: false,
     adjustmentNames,
-    adjustment: { ...neutralAdjustments },
     presets: [] as PhotoPreset[],
     presetLabels: ['自定义'],
-    presetIndex: 0,
     paperSizes: [] as PhotoPaper[],
     paperLabels: [] as string[],
-    paperIndex: 0,
     mattingAvailable: false,
-    maskAssetId: '',
-    useMask: false,
-    maskWarnings: '',
     backgrounds,
-    backgroundIndex: 0,
-    customBackground: '#FFFFFF',
-    output: { width: '25', height: '35', dpi: '300', maxKB: '' },
-    unitIndex: 0,
     unitLabels: ['毫米（mm）', '像素（px）'],
-    formatIndex: 0,
     formatLabels: ['JPG', 'PNG'],
-    resizeIndex: 0,
     resizeLabels: ['适合（完整保留）', '填充（裁切）', '拉伸（改变比例）'],
     outputEstimate: '',
-    renderResult: null as PhotoResult | null,
-    renderInfo: '',
-    renderWarnings: '',
-    renderPreview: '',
-    renderNeedsUpdate: false,
-    layout: { width: '25', height: '35', count: '4', top: '3', right: '3', bottom: '3', left: '3', gap: '2' },
-    orientationIndex: 0,
     orientationLabels: ['自动', '纵向', '横向'],
-    rotatePhotos: true,
-    cutMarks: true,
-    layoutResult: null as PhotoResult | null,
-    layoutInfo: '',
-    layoutWarnings: '',
-    layoutPreview: '',
   },
 
   ...privacyPromptActions,
@@ -164,6 +227,9 @@ Page({
         device,
         transport: new LocalTransport(device.baseUrl, device),
         visible: false,
+        photos: [],
+        nextPhotoId: 0,
+        defaultPaperIndex: 0,
         temporaryFiles: new Set<string>(),
       }
       this.setData({ connected: true })
@@ -204,12 +270,13 @@ Page({
     try {
       const result = await current.transport.request<PhotoPresets>('/photo/presets')
       if (session !== current) return
+      current.defaultPaperIndex = Math.max(0, result.paperSizes.findIndex((paper) => paper.id === '4r-inch'))
       this.setData({
         presets: result.presets,
         presetLabels: ['自定义', ...result.presets.map((preset) => preset.label + ' · ' + preset.widthMm + ' × ' + preset.heightMm + ' mm')],
         paperSizes: result.paperSizes,
         paperLabels: result.paperSizes.map((paper) => paper.label + ' · ' + paper.widthMm + ' × ' + paper.heightMm + ' mm'),
-        paperIndex: Math.max(0, result.paperSizes.findIndex((paper) => paper.id === '4r-inch')),
+        paperIndex: current.defaultPaperIndex,
         mattingAvailable: result.mattingAvailable,
         presetsLoaded: true,
       })
@@ -222,32 +289,36 @@ Page({
 
   dismissStatus() { this.setData({ status: '' }) },
 
-  choosePhoto() {
-    if (this.data.busy) return
-    wx.chooseMedia({
-      count: 1,
-      mediaType: ['image'],
-      sourceType: ['album', 'camera'],
-      sizeType: ['original'],
-      success: ({ tempFiles }) => {
-        const file = tempFiles[0]
-        if (file) this.loadSource({ path: file.tempFilePath, name: '', size: file.size })
-      },
-      fail: (error) => this.showPickerError(error, 'media'),
-    })
-  },
+  choosePhoto() { this.choosePhotos('media') },
 
-  chooseChatPhoto() {
-    if (this.data.busy) return
-    wx.chooseMessageFile({
-      count: 1,
-      type: 'image',
-      success: ({ tempFiles }) => {
-        const file = tempFiles[0]
-        if (file) this.loadSource(file)
-      },
-      fail: (error) => this.showPickerError(error, 'chat'),
-    })
+  chooseChatPhoto() { this.choosePhotos('chat') },
+
+  choosePhotos(source: 'media' | 'chat') {
+    const current = session
+    if (!current || this.data.busy) return
+    const remaining = photoLimit - current.photos.length
+    if (remaining <= 0) return
+    this.setData({ busy: true, status: '' })
+    const success = (files: ChosenFile[]) => {
+      if (session === current) void this.addPhotos(current, files)
+    }
+    const fail = (error: { errMsg: string }) => {
+      if (session !== current) return
+      this.showPickerError(error, source)
+      this.setData({ busy: false })
+    }
+    if (source === 'chat') {
+      wx.chooseMessageFile({ count: remaining, type: 'image', success: ({ tempFiles }) => success(tempFiles), fail })
+    } else {
+      wx.chooseMedia({
+        count: Math.min(9, remaining),
+        mediaType: ['image'],
+        sourceType: ['album', 'camera'],
+        sizeType: ['original'],
+        success: ({ tempFiles }) => success(tempFiles.map((file) => ({ path: file.tempFilePath, name: '', size: file.size }))),
+        fail,
+      })
+    }
   },
 
   showPickerError(error: { errMsg: string }, source: 'chat' | 'media' | 'save') {
@@ -255,51 +326,71 @@ Page({
     if (failure) this.setData({ status: failure.message })
   },
 
-  loadSource(file: ChosenFile) {
+  async addPhotos(current: PhotoSession, selected: ChosenFile[]) {
+    try {
+      const photos = [...current.photos]
+      for (const file of selected) {
+        if (photos.length >= photoLimit) break
+        if (photos.some((photo) => photo.path === file.path)) continue
+        const photo = await readPhoto(file)
+        if (session !== current) return
+        if (photo) photos.push({ ...photo, id: ++current.nextPhotoId })
+      }
+      const count = photos.length - current.photos.length
+      current.photos = photos
+      this.showPhotoQueue(current)
+      if (!current.source && photos[0]) this.showPhoto(current, photos[0])
+      if (count < selected.length) {
+        const skipped = '已略过重复、无法读取、格式不支持或超过 50 MB 的照片。'
+        this.setData({ status: count ? '已添加 ' + count + ' 张。' + skipped : skipped })
+      }
+    } catch (error) {
+      if (session === current) this.setData({ status: messageFrom(error) })
+    } finally {
+      if (session === current) this.setData({ busy: false })
+    }
+  },
+
+  showPhotoQueue(current: PhotoSession) {
+    this.setData({ photoQueue: current.photos.map(({ id, path, name }) => ({ id, path, name })) })
+  },
+
+  showPhoto(current: PhotoSession, next?: SelectedPhoto) {
+    const previous = current.source
+    if (previous === next) return
+    if (previous && current.photos.includes(previous)) previous.draft = copyPhotoDraft(this.data)
+    current.source = next
+    this.setData({
+      ...(next?.draft ? copyPhotoDraft(next.draft) : newPhotoDraft(current.defaultPaperIndex)),
+      activePhotoId: next?.id ?? 0,
+      localPhotoPath: next?.path ?? '',
+      localPhotoName: next?.name ?? '',
+      canvasWidth: next?.canvasWidth ?? 480,
+      status: '',
+    })
+    this.updateEstimate()
+  },
+
+  switchPhoto(event: WechatMiniprogram.TouchEvent) {
     const current = session
     if (!current || this.data.busy) return
-    if (file.size > 50 * 1024 * 1024) {
-      this.setData({ status: '照片超过 50 MB。请另选照片。' })
-      return
+    const next = current.photos.find((photo) => photo.id === Number(event.currentTarget.dataset.id))
+    if (next) this.showPhoto(current, next)
+  },
+
+  async removePhoto() {
+    const current = session
+    const photo = current?.source
+    if (!current || !photo || this.data.busy) return
+    const accepted = await confirm('移除此照片？', '该照片的编辑设置会从本次工作台移除。', '移除')
+    if (!accepted || session !== current || current.source !== photo || this.data.busy) return
+    for (const path of [this.data.renderPreview, this.data.layoutPreview]) {
+      if (current.temporaryFiles.delete(path)) wx.getFileSystemManager().unlink({ filePath: path })
     }
-    this.setData({ busy: true, status: '' })
-    wx.getImageInfo({
-      src: file.path,
-      success: ({ width, height, type, orientation }) => {
-        if (session !== current) return
-        const extension = type?.toLowerCase() || /\.(jpe?g|png|webp)$/i.exec(file.name || file.path)?.[1].toLowerCase()
-        if (!extension || !/^(jpe?g|png|webp)$/.test(extension)) {
-          this.setData({ status: '请选择 JPG、PNG 或 WebP 照片。' })
-          return
-        }
-        const rotated = /^(left|right)/.test(orientation)
-        const aspect = rotated ? height / width : width / height
-        const name = /\.(jpe?g|png|webp)$/i.test(file.name) ? file.name : '照片.' + extension
-        current.source = { ...file, name }
-        current.sourceAssetId = undefined
-        this.setData({
-          localPhotoPath: file.path,
-          localPhotoName: name,
-          canvasWidth: Math.max(160, Math.min(560, Math.round(500 * aspect))),
-          crop: [...fullCrop],
-          rotation: 0,
-          flip: false,
-          adjustment: { ...neutralAdjustments },
-          maskAssetId: '',
-          useMask: false,
-          maskWarnings: '',
-          renderResult: null,
-          renderPreview: '',
-          renderNeedsUpdate: false,
-          layoutResult: null,
-          layoutPreview: '',
-        })
-      },
-      fail: () => {
-        if (session === current) this.setData({ status: '无法读取照片。请尝试重新选择 JPG 或 PNG。' })
-      },
-      complete: () => { if (session === current) this.setData({ busy: false }) },
-    })
+    const index = current.photos.indexOf(photo)
+    current.photos.splice(index, 1)
+    this.showPhotoQueue(current)
+    this.showPhoto(current, current.photos[Math.min(index, current.photos.length - 1)])
   },
 
   choosePreset(event: WechatMiniprogram.PickerChange) {
@@ -523,19 +614,20 @@ Page({
 
   async startTask(operation: PhotoOperation, payload: WechatMiniprogram.IAnyObject) {
     const current = session
-    if (!current || !current.source || this.data.busy || !this.data.presetsLoaded) return
+    const source = current?.source
+    if (!current || !source || this.data.busy || !this.data.presetsLoaded) return
     this.setData({ busy: true, status: '', taskLabel: '' })
     try {
-      if (operation !== 'layout' && !current.sourceAssetId) {
+      if (operation !== 'layout' && !source.assetId) {
         if (!await authorize(current, '上传原图到 Mac。') || session !== current) return
         this.setData({ uploadProgress: 0, taskLabel: '正在上传原图…' })
-        const upload = current.transport.upload(current.source, { sensitive: true, cleartextOnce: onHttp(current) }, (progress) => {
+        const upload = current.transport.upload(source, { sensitive: true, cleartextOnce: onHttp(current) }, (progress) => {
           if (session === current) this.setData({ uploadProgress: progress })
         })
         current.upload = upload.task
         const asset = await upload.result
         if (session !== current) return
-        current.sourceAssetId = asset.assetId
+        source.assetId = asset.assetId
         current.upload = undefined
         this.setData({ uploadProgress: -1, taskLabel: '' })
       }
@@ -543,7 +635,7 @@ Page({
       const headers = onHttp(current) ? cleartextHeaders : undefined
       const task = await current.transport.request<PhotoTask>('/photo/' + operation, {
         ...payload,
-        ...(operation === 'layout' ? {} : { sourceAssetId: current.sourceAssetId }),
+        ...(operation === 'layout' ? {} : { sourceAssetId: source.assetId }),
       }, headers)
       if (session !== current) return
       current.active = { id: task.taskId, headers }
@@ -552,7 +644,7 @@ Page({
     } catch (error) {
       if (session === current) {
         if (operation !== 'layout' && error instanceof HubError && [404, 410].includes(error.status)) {
-          current.sourceAssetId = undefined
+          source.assetId = undefined
           this.setData({ maskAssetId: '', useMask: false, maskWarnings: '' })
         }
         this.setData({ status: messageFrom(error) })

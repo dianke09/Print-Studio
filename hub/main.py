@@ -27,7 +27,7 @@ from .runtime import Runtime
 from .schemas import (
     AssetResult, ClaimRequest, ClaimResult, ConfirmRequest, ConversionRequest, ConversionTaskResult,
     ErrorResult, HealthResult, Id, PairRequest, PairResult, PreviewRequest, PreviewResult,
-    PrintJobResult, Result, SubmitRequest,
+    PrinterInventoryResult, PrintJobResult, Result, SubmitRequest,
 )
 from .settings import Settings
 from .stability_schemas import (
@@ -321,9 +321,9 @@ def create_public(runtime: Runtime) -> FastAPI:
         store.revoke(owner)
         return ok(request, {"deviceId": owner, "revoked": True})
 
-    @app.get(API + "/printers", response_model=Result[dict], responses=errors(401, 403))
+    @app.get(API + "/printers", response_model=Result[PrinterInventoryResult], responses=errors(401, 403))
     def printers(request: Request, _: Annotated[str, Depends(device)]):
-        return ok(request, {"printers": runtime.printing.list_printers()})
+        return ok(request, runtime.printing.printer_inventory())
 
     @app.get(API + "/printers/{printer_id}/capabilities", response_model=Result[dict],
              responses=errors(401, 403, 404))

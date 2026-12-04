@@ -28,6 +28,18 @@ export interface Printer {
   displayName: string
   status: string
   capVersion: string
+  queueName?: string
+  queueStatus?: string
+  acceptingJobs?: boolean | null
+  default?: boolean
+}
+
+export interface PrinterInventory {
+  printers: Printer[]
+  discovery?: {
+    state: 'ready' | 'empty' | 'unavailable' | 'error'
+    code: 'CUPS_NO_QUEUES' | 'CUPS_NOT_MACOS' | 'CUPS_QUERY_FAILED' | null
+  }
 }
 
 export interface Capability {

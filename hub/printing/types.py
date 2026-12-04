@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 
-QUEUE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,126}")
+QUEUE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}")
 ATTEMPT_TITLE = re.compile(r"PrintStudio-[0-9a-f]{32}")
 
 

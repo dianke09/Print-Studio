@@ -309,7 +309,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Result_dict_"
+                  "$ref": "#/components/schemas/Result_PrinterInventoryResult_"
                 }
               }
             }
@@ -5650,6 +5650,63 @@
         "type": "object",
         "title": "PrintSpec"
       },
+      "PrinterDiscovery": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "empty",
+              "unavailable",
+              "error"
+            ],
+            "title": "State"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "CUPS_NO_QUEUES",
+                  "CUPS_NOT_MACOS",
+                  "CUPS_QUERY_FAILED"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "code"
+        ],
+        "title": "PrinterDiscovery"
+      },
+      "PrinterInventoryResult": {
+        "properties": {
+          "printers": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Printers"
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/PrinterDiscovery"
+          }
+        },
+        "type": "object",
+        "required": [
+          "printers",
+          "discovery"
+        ],
+        "title": "PrinterInventoryResult"
+      },
       "PrivacyCleanupRequest": {
         "properties": {
           "scope": {
@@ -6146,6 +6203,24 @@
           "data"
         ],
         "title": "Result[PrintJobResult]"
+      },
+      "Result_PrinterInventoryResult_": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Requestid"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PrinterInventoryResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "data"
+        ],
+        "title": "Result[PrinterInventoryResult]"
       },
       "Result_PrivacyCleanupResult_": {
         "properties": {

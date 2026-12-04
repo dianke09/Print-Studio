@@ -69,6 +69,8 @@
       <text wx:if="{{privacyStatus}}" class="helper">{{privacyStatus}}</text>
       <text wx:if="{{deviceInfo}}" class="helper">{{deviceInfo}}</text>
       <text wx:if="{{networkLabel}}" class="helper">手机网络 · {{networkLabel}}</text>
+      <text wx:if="{{printerDiagnostic}}" class="helper">Mac 打印队列 · {{printerDiagnostic}}</text>
+      <text wx:if="{{printerMessage}}" class="diagnostic-item">在 Mac 的「终端」运行 /usr/bin/lpstat -p -d，查看系统队列。</text>
       <text class="diagnostic-item">确认手机和 Mac 在同一家庭 Wi-Fi。访客网络可能隔离设备。</text>
       <text class="diagnostic-item">在手机系统的微信权限中允许访问本地网络。</text>
       <text class="diagnostic-item">确认 Hub 正在运行，Mac 已唤醒，防火墙允许访问 Hub 的端口。</text>
@@ -85,20 +87,39 @@
     <text wx:if="{{connectionStatus !== 'online'}}" class="helper">连接到 Mac 后即可选择文件。</text>
     <block wx:else>
       <view class="source-grid">
-        <button class="source source-chat" hover-class="home-press" bindtap="selectChatFile" disabled="{{transferBusy || selectingFile || pairingBusy}}">
+        <button class="source source-chat" hover-class="home-press" bindtap="selectChatFile" disabled="{{transferBusy || selectingFile || pairingBusy || printBusy}}">
           <view class="source-top" aria-hidden="true"><view class="icon-tile"><view class="icon icon-file"></view></view><view class="chevron"></view></view>
           <text class="source-label">聊天文件</text>
-          <text class="source-detail">PDF、文档及图片</text>
+          <text class="source-detail">可多选文档和图片</text>
         </button>
-        <button class="source" hover-class="home-press" bindtap="selectPhoto" disabled="{{transferBusy || selectingFile || pairingBusy}}">
+        <button class="source" hover-class="home-press" bindtap="selectPhoto" disabled="{{transferBusy || selectingFile || pairingBusy || printBusy}}">
           <view class="source-top" aria-hidden="true"><view class="icon-tile"><view class="icon icon-image"></view></view><view class="chevron"></view></view>
           <text class="source-label">相册 / 拍照</text>
-          <text class="source-detail">导入照片原图</text>
+          <text class="source-detail">可多选照片原图</text>
         </button>
       </view>
 
+      <view wx:if="{{importRows.length > 1}}" class="file-detail import-selection">
+        <view class="import-heading">
+          <text class="field-label">已选 {{importRows.length}} 项</text>
+          <text class="helper">已上传 {{importRows.length - pendingImportCount}} 项</text>
+        </view>
+        <view wx:for="{{importRows}}" wx:key="id" class="import-row {{activeImportId === item.id ? 'import-current' : ''}}">
+          <button class="import-file" bindtap="selectImportedFile" data-id="{{item.id}}" disabled="{{transferBusy || selectingFile || pairingBusy || printBusy}}" aria-label="选择 {{item.name}}">
+            <text class="file-name">{{index + 1}}. {{item.name}}</text>
+            <text class="helper">{{item.size}} · {{item.state}}</text>
+          </button>
+          <button class="import-remove" bindtap="removeImportedFile" data-id="{{item.id}}" disabled="{{transferBusy || selectingFile || pairingBusy || printBusy}}" aria-label="移除 {{item.name}}">移除</button>
+        </view>
+        <button wx:if="{{pendingImportCount > 1 || (pendingImportCount && !fileName) || uploadingBatch}}" class="button primary full" bindtap="uploadAllSelected" disabled="{{transferBusy || selectingFile || pairingBusy || printBusy}}">{{uploadingBatch ? '正在依次上传' : '上传剩余 ' + pendingImportCount + ' 项'}}</button>
+        <button wx:if="{{printableImportCount > 1}}" class="button secondary full" bindtap="openImportedBatch" disabled="{{transferBusy || selectingFile || pairingBusy || printBusy}}">批量打印或导出 · {{printableImportCount}} 项</button>
+      </view>
+
       <view wx:if="{{fileName}}" class="file-detail">
-        <view class="file-meta"><text class="file-name">{{fileName}}</text><text class="helper">{{fileSize}}</text></view>
+        <view class="file-meta">
+          <text class="file-name">{{fileName}}</text>
+          <text class="helper">{{fileSize}}</text>
+        </view>
         <view class="inline-field">
           <view class="field-copy">
             <text class="field-label">敏感文件</text>
@@ -112,8 +133,9 @@
         </label>
         <progress wx:if="{{uploading}}" percent="{{uploadProgress}}" activeColor="#376653" backgroundColor="#DDE4DF" stroke-width="5" show-info />
         <view class="actions">
-          <button class="button primary grow" bindtap="uploadSelected" disabled="{{transferBusy || selectingFile || pairingBusy}}">{{uploading ? '正在上传' : '上传文件'}}</button>
+          <button class="button {{pendingImportCount > 1 ? 'secondary' : 'primary'}} grow" bindtap="uploadSelected" disabled="{{transferBusy || selectingFile || pairingBusy || printBusy}}">{{uploading ? '正在上传' : (pendingImportCount > 1 ? '只上传此文件' : '上传文件')}}</button>
           <button wx:if="{{uploading}}" class="button secondary" bindtap="abortUpload">取消上传</button>
+          <button wx:elif="{{importRows.length === 1}}" class="button secondary" bindtap="removeImportedFile" data-id="{{activeImportId}}" disabled="{{transferBusy || selectingFile || pairingBusy || printBusy}}">移除</button>
         </view>
       </view>
 
@@ -171,16 +193,22 @@
   </view>
 
   <view class="card">
-    <view class="card-heading"><text class="card-title">打印与预览</text></view>
+    <view class="card-heading">
+      <text class="card-title">打印与预览</text>
+      <button wx:if="{{connectionStatus === 'online'}}" class="button secondary queue-refresh" bindtap="refreshPrinters" disabled="{{printerLoading || printBusy || pairingBusy}}">{{printerLoading ? '读取中…' : '刷新打印机'}}</button>
+    </view>
     <text wx:if="{{connectionStatus !== 'online'}}" class="helper">连接到 Mac 后查看系统打印队列。</text>
     <block wx:else>
       <view wx:if="{{hasPrinter}}" class="queues">
         <view class="queue" wx:for="{{printers}}" wx:key="id">
-          <text class="queue-name">{{item.name}}</text>
-          <text class="helper">{{item.status}}{{item.verified ? '' : ' · 待实测'}}</text>
+          <view class="queue-identity">
+            <text class="queue-name">{{item.name}}</text>
+            <text wx:if="{{item.queueName && item.queueName !== item.name}}" class="helper queue-id">{{item.queueName}}</text>
+          </view>
+          <text class="helper queue-state">{{item.status}}{{item.default ? ' · 默认' : ''}}{{item.verified ? '' : ' · 待实测'}}</text>
         </view>
       </view>
-      <text wx:else class="helper">尚未发现队列。在 Mac 的「打印机与扫描仪」中添加 AirPrint 队列。</text>
+      <text wx:if="{{printerMessage}}" class="helper" aria-live="polite">{{printerMessage}}</text>
 
       <block wx:if="{{ready}}">
         <view class="file-detail">
@@ -221,7 +249,7 @@
       <view wx:elif="{{asset && (asset.pageCount !== 0 || convertedPdf)}}" class="file-detail print-form">
         <label class="field">
           <text class="field-label">输出到</text>
-          <picker aria-label="输出到" range="{{printerOptions}}" value="{{printerIndex}}" bindchange="selectPrinter" disabled="{{printBusy || pairingBusy}}">
+          <picker aria-label="输出到" range="{{printerOptions}}" value="{{printerIndex}}" bindchange="selectPrinter" disabled="{{printBusy || pairingBusy || printerLoading}}">
             <view class="input picker">{{printerOptions[printerIndex]}}</view>
           </picker>
         </label>
@@ -255,7 +283,7 @@
             </picker>
           </label>
         </view>
-        <button class="button primary full" bindtap="producePreview" disabled="{{printBusy || pairingBusy || (printerIndex > 0 && (!comboOptions.length || comboIndex < 0))}}">{{printBusy ? '正在准备' : '生成打印预览'}}</button>
+        <button class="button primary full" bindtap="producePreview" disabled="{{printBusy || transferBusy || pairingBusy || (printerIndex > 0 && (printerLoading || !comboOptions.length || comboIndex < 0))}}">{{printBusy ? '正在准备' : '生成打印预览'}}</button>
       </view>
       <text wx:else class="helper section-note">{{asset ? '文件转换完成后，可生成打印就绪预览并导出 PDF。' : '上传一份文件后，可生成打印就绪预览并导出 PDF。'}}</text>
     </block>

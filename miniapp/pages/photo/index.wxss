@@ -163,6 +163,71 @@ page {
   margin-top: 18rpx;
 }
 
+.queue-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.queue-heading .remove-photo {
+  display: flex;
+  align-items: center;
+}
+
+.photo-queue {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.photo-queue-track {
+  display: inline-flex;
+  gap: 10rpx;
+}
+
+.photo-tile {
+  display: flex;
+  flex: 0 0 116rpx;
+  flex-direction: column;
+  align-items: center;
+  width: 116rpx;
+  margin: 0;
+  padding: 6rpx;
+  border: 2rpx solid #DFE8E1;
+  border-radius: 14rpx;
+  background: #F5F8F5;
+  color: #536960;
+}
+
+.photo-tile-active {
+  border-color: #1E654C;
+  background: #EDF5EF;
+  color: #1E654C;
+}
+
+.photo-tile[disabled] {
+  opacity: 0.62;
+}
+
+.photo-thumb {
+  display: block;
+  width: 100rpx;
+  height: 100rpx;
+  border-radius: 9rpx;
+  background: #EAF0EB;
+}
+
+.photo-tile-label {
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.queue-caption {
+  margin: 8rpx 0 12rpx;
+}
+
 .edit-actions,
 .adjustment-actions {
   margin-top: 20rpx;

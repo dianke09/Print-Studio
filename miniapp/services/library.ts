@@ -2,6 +2,7 @@ import { PrintJob, PrintPreview } from './contracts'
 
 export type LibraryMode = 'recent' | 'favorites' | 'works'
 export type LibraryView = LibraryMode | 'history'
+export const batchImportEvent = 'printStudioImportBatch'
 
 export interface LibraryItem {
   assetId: string
@@ -14,6 +15,13 @@ export interface LibraryItem {
   category?: string | null
   expiresAt?: string | null
   kind: string
+}
+
+export type BatchSelectionItem = Pick<LibraryItem, 'assetId' | 'name'>
+
+export interface BatchImport {
+  hubId: string
+  files: BatchSelectionItem[]
 }
 
 export interface HistoryItem extends PrintJob {

@@ -6,7 +6,9 @@ import os
 import platform
 import re
 import subprocess
+import time
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 from . import ipp
@@ -41,6 +43,13 @@ STATE_MAP = {
 NEEDS_ATTENTION_REASONS = (
     "media-empty", "media-jam", "media-needed", "offline", "unable-to-connect", "door-open",
 )
+DiscoveryState = Literal["ready", "empty", "unavailable", "error"]
+DISCOVERY_BUDGET = 4.0
+
+
+def _first_attribute(attributes: ipp.Decoded, key: str) -> str | int | bool | None:
+    values = attributes.get(key)
+    return values[0] if values else None
 
 
 def validate_option(key: str, value: str) -> None:
@@ -71,44 +80,67 @@ class CUPSAdapter:
 
     @property
     def available(self) -> bool:
-        return platform.system() == "Darwin" and all(
-            Path(path).is_file() and os.access(path, os.X_OK)
-            for path in SYSTEM_CUPS_PATHS.values()
-        )
+        return platform.system() == "Darwin"
 
     def _run(
         self, command: str, args: list[str], *, timeout: float = 5,
     ) -> subprocess.CompletedProcess[str]:
-        if not self.available:
+        executable = SYSTEM_CUPS_PATHS[command]
+        if not self.available or not Path(executable).is_file() or not os.access(executable, os.X_OK):
             raise DeliveryUnavailable("macOS system CUPS is unavailable")
         environment = os.environ.copy()
         for setting in ("CUPS_SERVER", "IPP_PORT", "CUPS_ENCRYPTION", "LPDEST", "PRINTER"):
             environment.pop(setting, None)
         environment["LC_ALL"] = "C"
         return subprocess.run(
-            [SYSTEM_CUPS_PATHS[command], "-h", "/var/run/cupsd", *args],
+            [executable, "-h", "/var/run/cupsd", *args],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False,
             input="", text=True, encoding="utf-8", errors="replace",
             timeout=timeout, env=environment, check=False,
         )
 
     def discover(self) -> list[PrinterQueue]:
+        return self.discover_status()[0]
+
+    def discover_status(self) -> tuple[list[PrinterQueue], DiscoveryState]:
         if not self.available:
-            return []
-        try:
-            uris = self._run("lpstat", ["-v"])
-            statuses = self._run("lpstat", ["-p", "-d"])
-            job_admission = self._run("lpstat", ["-a"])
-        except (OSError, subprocess.SubprocessError, DeliveryUnavailable):
-            return []
+            return [], "unavailable"
+
+        deadline = time.monotonic() + DISCOVERY_BUDGET
+
+        def remaining() -> float:
+            return min(1.2, max(0.0, deadline - time.monotonic()))
+
+        uris = self._read_listing(["-v"], timeout=remaining())
+        devices: dict[str, str] = {}
+        for line in uris.stdout.splitlines() if uris is not None else ():
+            match = re.fullmatch(r"device for (\S+):\s+(.+)", line.strip())
+            if match and QUEUE_NAME.fullmatch(match[1]):
+                devices[match[1]] = match[2]
+
+        listings: list[ipp.Decoded] | None = None
+        if not devices and (timeout := remaining()) > 0:
+            try:
+                listings = ipp.read_printers(getpass.getuser(), timeout=timeout)
+            except (OSError, http.client.HTTPException, ValueError, KeyError):
+                pass
+        listed: dict[str, ipp.Decoded] = {}
+        for attributes in listings or ():
+            name = _first_attribute(attributes, "printer-name")
+            if isinstance(name, str) and QUEUE_NAME.fullmatch(name):
+                uri = _first_attribute(attributes, "device-uri")
+                devices[name] = uri if isinstance(uri, str) else ""
+                listed[name] = attributes
+
+        statuses = self._read_listing(["-p", "-d"], timeout=remaining())
         queue_states: dict[str, str] = {}
         default_queue = None
-        for line in statuses.stdout.splitlines():
-            default_match = re.match(r"system default destination: (\S+)$", line)
-            status_match = re.match(r"printer (\S+) (.+)$", line)
+        for line in statuses.stdout.splitlines() if statuses is not None else ():
+            default_match = re.fullmatch(r"system default destination:\s+(\S+)", line.strip())
+            status_match = re.fullmatch(r"printer (\S+)\s+(.+)", line.strip())
             if default_match:
-                default_queue = default_match.group(1)
-            if status_match:
+                default_queue = default_match[1].split("/", 1)[0]
+            if status_match and QUEUE_NAME.fullmatch(status_match[1]):
                 name, status = status_match.groups()
                 if status.startswith("disabled"):
                     queue_states[name] = "stopped"
@@ -116,43 +148,71 @@ class CUPSAdapter:
                     queue_states[name] = "processing"
                 elif status.startswith("is idle"):
                     queue_states[name] = "idle"
+                else:
+                    queue_states[name] = "unknown"
+
+        job_admission = self._read_listing(["-a"], timeout=remaining())
         admission: dict[str, bool] = {}
-        for line in job_admission.stdout.splitlines():
-            match = re.match(r"(\S+) (not accepting|accepting) requests", line)
-            if match:
-                admission[match.group(1)] = match.group(2) == "accepting"
+        for line in job_admission.stdout.splitlines() if job_admission is not None else ():
+            match = re.match(r"(\S+) (not accepting|accepting) requests\b", line.strip())
+            if match and QUEUE_NAME.fullmatch(match[1]):
+                admission[match[1]] = match[2] == "accepting"
+
+        for name in (*queue_states, *admission):
+            devices.setdefault(name, "")
+        if not devices:
+            empty = listings == [] or (
+                uris is not None and (
+                    (uris.returncode == 0 and not uris.stdout.strip())
+                    or re.fullmatch(r"(?:lpstat:\s*)?No destinations added\.?", uris.stderr.strip(), re.IGNORECASE)
+                )
+            )
+            return [], "empty" if empty else "error"
+
         queues = []
-        for line in uris.stdout.splitlines():
-            match = re.match(r"device for (\S+): (\S+)$", line)
-            if not match:
-                continue
-            name, uri = match.groups()
-            if not QUEUE_NAME.fullmatch(name):
-                continue
-            attributes = self._read_printer(name)
-            ipp_admission = attributes.get("printer-is-accepting-jobs", [None])[0]
-            ipp_state = attributes.get("printer-state", [None])[0]
+        system_version = platform.mac_ver()[0]
+        for name, uri in devices.items():
+            summary = listed.get(name, {})
+            attributes = {
+                **{key: summary[key] for key in ("printer-info", "printer-state", "printer-is-accepting-jobs")
+                   if key in summary},
+                **self._read_printer(name, timeout=remaining()),
+            }
+            ipp_admission = _first_attribute(attributes, "printer-is-accepting-jobs")
+            ipp_state = _first_attribute(attributes, "printer-state")
             queues.append(PrinterQueue(
-                name=name, uri=uri, system_version=platform.mac_ver()[0],
-                raw_options=self._get_options(name),
+                name=name, uri=uri, system_version=system_version,
+                raw_options=self._get_options(name, timeout=remaining()),
                 accepting_jobs=ipp_admission if type(ipp_admission) is bool else admission.get(name),
                 queue_state={3: "idle", 4: "processing", 5: "stopped"}.get(
                     ipp_state, queue_states.get(name, "unknown"),
                 ),
                 default=name == default_queue, ipp_attributes=attributes,
             ))
-        return queues
+        return queues, "ready"
+
+    def _read_listing(self, args: list[str], *, timeout: float) -> subprocess.CompletedProcess[str] | None:
+        if timeout <= 0:
+            return None
+        try:
+            return self._run("lpstat", args, timeout=timeout)
+        except (OSError, subprocess.SubprocessError, DeliveryUnavailable):
+            return None
 
     @staticmethod
-    def _read_printer(queue: str) -> ipp.Decoded:
+    def _read_printer(queue: str, *, timeout: float = 3) -> ipp.Decoded:
+        if timeout <= 0:
+            return {}
         try:
-            return ipp.read_printer(queue)
+            return ipp.read_printer(queue, timeout=timeout)
         except (OSError, http.client.HTTPException, ValueError):
             return {}
 
-    def _get_options(self, queue: str) -> dict[str, list[str]]:
+    def _get_options(self, queue: str, *, timeout: float = 5) -> dict[str, list[str]]:
+        if timeout <= 0:
+            return {}
         try:
-            result = self._run("lpoptions", ["-p", queue, "-l"])
+            result = self._run("lpoptions", ["-p", queue, "-l"], timeout=timeout)
         except (OSError, subprocess.SubprocessError, DeliveryUnavailable):
             return {}
         if result.returncode:

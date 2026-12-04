@@ -1,6 +1,6 @@
 import { Companion, confirm, getCompanion } from '../../services/connection'
 import { Capability, PrintJob, PrintSpec, Printer, VerifiedSpec } from '../../services/contracts'
-import { BatchPreview, HistoryItem, LibraryItem, LibraryPage, LibraryView, pagePath, ReprintPreview } from '../../services/library'
+import { BatchImport, batchImportEvent, BatchPreview, BatchSelectionItem, HistoryItem, LibraryItem, LibraryPage, LibraryView, pagePath, ReprintPreview } from '../../services/library'
 import { HubError, LocalTransport, messageFrom } from '../../services/transport'
 
 interface ConfirmationItem {
@@ -212,7 +212,7 @@ Page({
     pendingPrint: false,
     pendingBatch: false,
     batchMode: false,
-    batchSelection: [] as LibraryItem[],
+    batchSelection: [] as BatchSelectionItem[],
     batchSelectedIds: {} as Record<string, boolean>,
     batchPrinters: [] as BatchPrinter[],
     batchPrinterLabels: ['PDF 导出'],
@@ -224,7 +224,7 @@ Page({
     batchCanSubmit: false,
   },
 
-  onLoad() {
+  onLoad(query?: Record<string, string | undefined>) {
     try {
       const device = getCompanion()
       if (!device) {
@@ -239,7 +239,19 @@ Page({
       if (pending?.key && pending.items?.length) current.pendingPrint = pending
       session = current
       this.setData({ connected: true, pendingPrint: !!current.pendingPrint, pendingBatch: !!current.pendingPrint?.batch })
-      if (!isHttp(current)) void this.loadPage(false)
+      this.getOpenerEventChannel?.()?.once?.(batchImportEvent, (batch: BatchImport) => {
+        if (session !== current || batch.hubId !== device.hubId) return
+        if (current.pendingPrint) {
+          this.setData({ status: '请先处理上一次打印提交，再从文件列表发起新的批量打印。' })
+          return
+        }
+        const files = new Map(batch.files.map((file) => [file.assetId, file]))
+        if (files.size < 2 || files.size > 10) return
+        this.setData({ batchMode: true })
+        this.setBatchSelection([...files.values()])
+        void this.refreshBatchPrinters()
+      })
+      if (query?.fromImport !== '1' && !isHttp(current)) void this.loadPage(false)
     } catch (error) {
       this.setData({ status: messageFrom(error) })
     }
@@ -609,7 +621,7 @@ Page({
     }
   },
 
-  setBatchSelection(selection: LibraryItem[]) {
+  setBatchSelection(selection: BatchSelectionItem[]) {
     this.setData({
       batchSelection: selection, batchSelectedIds: Object.fromEntries(selection.map(({ assetId }) => [assetId, true])),
       batchPreviews: [], batchCanSubmit: false,

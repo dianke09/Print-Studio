@@ -1,7 +1,9 @@
 import { Companion, confirm, forgetCompanion, getCompanion, normalizeAddress, readPairCode, saveCompanion, validateCode } from '../../services/connection'
-import { Asset, Capability, ConversionTask, HubIdentity, PairClaim, PairSession, PrintJob, PrintPreview, Printer, PrintSpec, VerifiedSpec } from '../../services/contracts'
+import { Asset, Capability, ConversionTask, HubIdentity, PairClaim, PairSession, PrintJob, PrintPreview, Printer, PrinterInventory, PrintSpec, VerifiedSpec } from '../../services/contracts'
 import { ChosenFile, fromNetworkFailure, HubError, LocalTransport, messageFrom } from '../../services/transport'
 import { fileAccessFailure, WeChatFileError } from '../../services/file-access'
+import { importedImage, maxAlbumFiles, maxImportedFiles, validatePickedFile } from '../../services/file-selection'
+import { batchImportEvent, BatchSelectionItem } from '../../services/library'
 import { privacyPromptActions, privacyPromptData, releasePrivacyPrompt } from '../../services/privacy'
 
 interface PairAttempt extends PairSession {
@@ -34,6 +36,23 @@ interface PendingConversion {
   polling: boolean
 }
 
+interface ImportedFile {
+  id: number
+  file: ChosenFile
+  sensitive: boolean
+  passwordRequired: boolean
+  error?: string
+  asset?: Asset
+  convertedPdf?: ConvertedPdf
+}
+
+interface ImportRow {
+  id: number
+  name: string
+  size: string
+  state: string
+}
+
 const defaultSpec: VerifiedSpec = {
   paper: 'iso_a4_210x297mm',
   mediaType: 'plain',
@@ -46,7 +65,7 @@ const defaultSpec: VerifiedSpec = {
   borderless: false,
 }
 
-const fileImportBuild = '文件导入 2'
+const fileImportBuild = '文件导入 3'
 const environmentLabels = { develop: '开发版', trial: '体验版', release: '正式版' }
 
 const jobStates: Record<string, string> = {
@@ -69,10 +88,31 @@ const printerStates: Record<string, string> = {
   online: '在线',
   offline: '脱机',
   printing: '设备报告正在打印',
+  processing: '队列正在处理',
   paused: '已暂停',
   stopped: '已停止',
   sleeping: '休眠',
   unknown: '状态未知',
+}
+
+function printerStatus(printer: Printer): string {
+  if (printer.queueStatus === 'stopped' || printer.queueStatus === 'paused') return '队列已暂停'
+  if (printer.status === 'offline') return '打印机脱机'
+  if (printer.acceptingJobs === false) return '队列不接收任务'
+  return printerStates[normalizedState(printer.queueStatus ?? printer.status)] ?? '队列状态未知'
+}
+
+function printerInventoryMessage(inventory: PrinterInventory): string {
+  switch (inventory.discovery?.state) {
+    case 'error':
+      return '轻印 Hub 读取 Mac 打印队列失败。请在 Mac 终端运行轻印诊断后重试。'
+    case 'unavailable':
+      return '当前 Hub 无法使用 macOS 打印队列。请核对轻印连接的是装有打印机的 Mac。'
+    case 'empty':
+      return 'Mac 暂未返回打印队列。如果系统已经能打印，请查看连接诊断。'
+    default:
+      return inventory.printers.length ? '' : 'Hub 暂未返回队列。如果 Mac 已经能打印，请升级 Mac 上的轻印 Hub 后刷新。'
+  }
 }
 
 let companion: Companion | undefined
@@ -86,11 +126,29 @@ let pendingConversion: PendingConversion | undefined
 let conversionEpoch = 0
 let uploadTask: WechatMiniprogram.UploadTask | undefined
 let visible = false
-let chosen: ChosenFile | undefined
+let imports: ImportedFile[] = []
+let importId = 0
+let importEpoch = 0
+let uploadSession: { cancelled: boolean } | undefined
 let printerList: Printer[] = []
 let combinations: Capability['verifiedCombinations'] = []
 let connectedCapVersion = ''
 let savedPrint: SavedPrint | undefined
+
+function clearImports(): void {
+  importEpoch++
+  imports = []
+  uploadSession = undefined
+  uploadTask?.abort()
+  uploadTask = undefined
+}
+
+function printableImport(entry: ImportedFile): BatchSelectionItem | undefined {
+  const asset = entry.convertedPdf ?? entry.asset
+  return asset && asset.pageCount && asset.pageCount > 0
+    ? { assetId: asset.assetId, name: entry.asset?.name ?? entry.file.name }
+    : undefined
+}
 
 function clearPairTimer(): void {
   if (pairTimer !== undefined) clearTimeout(pairTimer)
@@ -205,6 +263,11 @@ Page({
     showPermissionSettings: false,
     fileName: '',
     fileSize: '',
+    importRows: [] as ImportRow[],
+    activeImportId: 0,
+    pendingImportCount: 0,
+    printableImportCount: 0,
+    uploadingBatch: false,
     sensitive: false,
     passwordRequired: false,
     password: '',
@@ -220,9 +283,12 @@ Page({
     conversionCancelling: false,
     previewPath: '',
     assetPage: 1,
-    printers: [] as { id: string; name: string; status: string; verified: boolean }[],
+    printers: [] as { id: string; name: string; queueName: string; status: string; verified: boolean; default: boolean }[],
     printerOptions: ['PDF 导出'],
     printerIndex: 0,
+    printerLoading: false,
+    printerMessage: '',
+    printerDiagnostic: '',
     comboOptions: [] as string[],
     comboIndex: 0,
     printBusy: false,
@@ -282,7 +348,7 @@ Page({
     clearPairTimer()
     clearJobTimer()
     clearConversion()
-    uploadTask?.abort()
+    clearImports()
   },
 
   editAddress(event: WechatMiniprogram.Input) {
@@ -442,7 +508,7 @@ Page({
       wx.removeStorageSync(draftKey(device))
       saveCompanion(device)
       companion = device
-      chosen = undefined
+      this.resetImports()
       printerList = []
       clearConversion()
       this.resetPrint()
@@ -459,6 +525,12 @@ Page({
         passwordRequired: false,
         transferMessage: '',
         printerIndex: 0,
+        printers: [],
+        printerOptions: ['PDF 导出'],
+        hasPrinter: false,
+        printerLoading: false,
+        printerMessage: '',
+        printerDiagnostic: '',
         comboOptions: [],
       })
       await this.refreshConnection()
@@ -512,31 +584,14 @@ Page({
       if (health.hubId !== device.hubId || health.transport !== (isHttp ? 'http' : 'https')) {
         throw new Error('Mac 地址上的 Hub 身份已变化。请检查地址或重新配对。')
       }
-      const transport = new LocalTransport(device.baseUrl, device)
-      const { printers } = await transport.request<{ printers: Printer[] }>('/printers')
       if (companion !== device) return
-      const selectedId = printerList[this.data.printerIndex - 1]?.id
-      const selectedIndex = selectedId ? printers.findIndex((printer) => printer.id === selectedId) + 1 : 0
-      printerList = printers
       this.setData({
         connectionStatus: 'online',
         connectionText: '已连接',
         hubVersion: health.version,
-        hasPrinter: printers.length > 0,
-        printers: printers.map((printer) => ({
-          id: printer.id,
-          name: printer.displayName,
-          status: printerStates[normalizedState(printer.status)] ?? '状态未知',
-          verified: printer.capVersion !== 'unverified',
-        })),
-        printerOptions: ['PDF 导出', ...printers.map((printer) => printer.displayName)],
       })
-      if (selectedIndex > 0) {
-        await this.loadCapabilities(selectedIndex, true)
-      } else if (selectedId) {
-        await this.loadCapabilities(0)
-        this.setData({ printMessage: '先前选择的打印队列已不可用。请重新选择输出目标。' })
-      }
+      await this.refreshPrinters()
+      if (companion !== device) return
       if (!savedPrint) {
         savedPrint = wx.getStorageSync<SavedPrint | undefined>(draftKey(device)) || undefined
         if (savedPrint?.preview) {
@@ -560,6 +615,57 @@ Page({
     }
   },
 
+  async refreshPrinters() {
+    const device = companion
+    if (!device || this.data.connectionStatus !== 'online' || this.data.pairingBusy
+      || this.data.printerLoading || this.data.printBusy) return
+    const selectedId = printerList[this.data.printerIndex - 1]?.id
+    this.setData({ printerLoading: true, printerMessage: '', printerDiagnostic: '' })
+    try {
+      const inventory = await new LocalTransport(device.baseUrl, device).request<PrinterInventory>('/printers')
+      if (companion !== device) return
+      const { printers, discovery } = inventory
+      printerList = printers
+      const selectedIndex = selectedId ? printers.findIndex((printer) => printer.id === selectedId) + 1 : 0
+      this.setData({
+        hasPrinter: printers.length > 0,
+        printers: printers.map((printer) => ({
+          id: printer.id,
+          name: printer.displayName,
+          queueName: printer.queueName ?? '',
+          status: printerStatus(printer),
+          verified: !!printer.capVersion && printer.capVersion !== 'unverified',
+          default: printer.default === true,
+        })),
+        printerOptions: ['PDF 导出', ...printers.map((printer) => printer.displayName)],
+        printerMessage: printerInventoryMessage(inventory),
+        printerDiagnostic: discovery?.code ?? '',
+      })
+      if (selectedIndex > 0) await this.loadCapabilities(selectedIndex, true)
+      else if (selectedId) {
+        await this.loadCapabilities(0)
+        this.setData({ printMessage: '先前选择的打印队列已不可用，已切换为 PDF 导出。' })
+      }
+    } catch (error) {
+      if (companion !== device) return
+      if (error instanceof HubError && error.status === 401) {
+        this.forgetDevice('设备授权已失效。请重新配对。')
+        return
+      }
+      printerList = []
+      await this.loadCapabilities(0)
+      this.setData({
+        hasPrinter: false,
+        printers: [],
+        printerOptions: ['PDF 导出'],
+        printerMessage: '暂时无法读取 Mac 的打印队列，仍可上传文件和导出 PDF。请刷新打印机重试。',
+        printerDiagnostic: error instanceof HubError ? error.code : '',
+      })
+    } finally {
+      if (companion === device) this.setData({ printerLoading: false })
+    }
+  },
+
   async disconnect() {
     if (!companion || this.data.transferBusy || this.data.printBusy || this.data.pairingBusy
       || !await confirm('移除此手机的连接', '此手机需要重新配对才能连接。Mac 上的设备授权可在本地管理端撤销。', '移除连接')) return
@@ -574,7 +680,7 @@ Page({
     }
     companion = undefined
     printerList = []
-    chosen = undefined
+    this.resetImports()
     clearConversion()
     this.finishPair(message)
     this.resetPrint()
@@ -587,6 +693,9 @@ Page({
       printers: [],
       printerOptions: ['PDF 导出'],
       printerIndex: 0,
+      printerLoading: false,
+      printerMessage: '',
+      printerDiagnostic: '',
       comboOptions: [],
       comboIndex: 0,
       hasPrinter: false,
@@ -605,44 +714,48 @@ Page({
   },
 
   selectChatFile() {
-    if (this.data.selectingFile || this.data.transferBusy || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
+    if (this.data.selectingFile || this.data.transferBusy || this.data.printBusy
+      || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
+    const count = this.importRoom()
+    if (!count) return
+    const epoch = importEpoch
     this.setData({ transferMessage: '', showPermissionSettings: false, selectingFile: true })
     wx.chooseMessageFile({
       type: 'all',
-      count: 1,
-      success: ({ tempFiles }) => {
-        const file = tempFiles?.[0]
-        if (file?.path) this.setChosen({ path: file.path, name: file.name, size: file.size })
-        else this.setData({ transferMessage: '微信未返回聊天文件，请重新选择。（CHAT-EMPTY）' })
+      count,
+      success: ({ tempFiles }) => void this.acceptImports((tempFiles ?? []).slice(0, count).map(async (file, index) =>
+        file.type === 'image'
+          ? importedImage(file.path, file.size, file.name ?? '', imports.length + index)
+          : { path: file.path, name: file.name, size: file.size },
+      ), epoch, '微信未返回聊天文件，请重新选择。（CHAT-EMPTY）'),
+      fail: (error) => {
+        if (epoch !== importEpoch) return
+        this.setData({ selectingFile: false })
+        this.showFileAccessFailure(error, 'chat')
       },
-      fail: (error) => this.showFileAccessFailure(error, 'chat'),
-      complete: () => this.setData({ selectingFile: false }),
     })
   },
 
   selectPhoto() {
-    if (this.data.selectingFile || this.data.transferBusy || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
+    if (this.data.selectingFile || this.data.transferBusy || this.data.printBusy
+      || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
+    const count = Math.min(this.importRoom(), maxAlbumFiles)
+    if (!count) return
+    const epoch = importEpoch
     this.setData({ transferMessage: '', showPermissionSettings: false, selectingFile: true })
     wx.chooseMedia({
-      count: 1,
+      count,
       mediaType: ['image'],
       sourceType: ['album', 'camera'],
       sizeType: ['original'],
-      success: ({ tempFiles }) => {
-        const file = tempFiles?.[0]
-        if (!file?.tempFilePath) {
-          this.setData({ transferMessage: '微信未返回照片文件，请重新选择。（MEDIA-EMPTY）' })
-          return
-        }
-        const suffix = /\.([a-z0-9]+)$/i.exec(file.tempFilePath)?.[1].toLowerCase()
-        this.setChosen({
-          path: file.tempFilePath,
-          name: suffix ? `照片.${suffix}` : '照片.jpg',
-          size: file.size,
-        })
+      success: ({ tempFiles }) => void this.acceptImports((tempFiles ?? []).slice(0, count).map((file, index) =>
+        importedImage(file.tempFilePath, file.size, '', imports.length + index),
+      ), epoch, '微信未返回照片文件，请重新选择。（MEDIA-EMPTY）'),
+      fail: (error) => {
+        if (epoch !== importEpoch) return
+        this.setData({ selectingFile: false })
+        this.showFileAccessFailure(error, 'media')
       },
-      fail: (error) => this.showFileAccessFailure(error, 'media'),
-      complete: () => this.setData({ selectingFile: false }),
     })
   },
 
@@ -651,24 +764,127 @@ Page({
     if (failure) this.setData({ transferMessage: failure.message, showPermissionSettings: failure.permission })
   },
 
-  setChosen(file: ChosenFile) {
-    chosen = undefined
-    this.setData({ fileName: '', fileSize: '', password: '', passwordRequired: false })
-    if (!/\.(pdf|jpe?g|png|webp|docx?|xlsx?|pptx?|txt)$/i.test(file.name)) {
-      this.setData({ transferMessage: '请选择 PDF、Word、Excel、PPT、TXT、JPG、PNG 或 WebP 文件。' })
-      return
+  importRoom() {
+    const count = imports.some(({ asset }) => !asset) ? maxImportedFiles - imports.length : maxImportedFiles
+    if (count <= 0) this.setData({ transferMessage: '本次已选满 10 项，请先移除文件或完成上传。' })
+    return count
+  },
+
+  async acceptImports(files: Promise<ChosenFile>[], epoch: number, emptyMessage: string) {
+    const results = await Promise.allSettled(files.map(async (pending) => {
+      const file = await pending
+      validatePickedFile(file)
+      return file
+    }))
+    if (epoch !== importEpoch) return
+    this.setData({ selectingFile: false })
+    const retained = imports.some(({ asset }) => !asset) ? imports : []
+    const seen = new Set(retained.map(({ file }) => file.path))
+    const added: ImportedFile[] = []
+    const failures: string[] = []
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        failures.push(messageFrom(result.reason))
+        continue
+      }
+      const file = result.value
+      if (seen.has(file.path) || retained.length + added.length >= maxImportedFiles) continue
+      seen.add(file.path)
+      added.push({ id: ++importId, file, sensitive: false, passwordRequired: false })
     }
-    const limitMiB = /\.txt$/i.test(file.name) ? 8 : 50
-    if (file.size > limitMiB * 1024 * 1024) {
-      this.setData({ transferMessage: `文件超过 ${limitMiB} MiB，请选择较小的文件。` })
-      return
+    if (added.length > 0) {
+      imports = [...retained, ...added]
+      this.showImport(added[0])
+      this.updateImportRows()
     }
-    chosen = file
-    this.setData({ fileName: file.name, fileSize: readableSize(file.size), sensitive: false, transferMessage: '', uploadProgress: 0 })
+    this.setData({
+      transferMessage: failures.length
+        ? ('有 ' + failures.length + ' 项无法添加。' + failures[0])
+        : results.length === 0 ? emptyMessage : added.length ? '' : '这些文件已在列表中。',
+    })
+  },
+
+  resetImports() {
+    clearImports()
+    this.showImport(undefined)
+    this.updateImportRows()
+    this.setData({ selectingFile: false, uploading: false, uploadingBatch: false })
+  },
+
+  showImport(entry?: ImportedFile) {
+    const file = entry && !entry.asset ? entry.file : undefined
+    this.setData({
+      activeImportId: entry?.id ?? 0,
+      fileName: file?.name ?? '',
+      fileSize: file ? readableSize(file.size) : '',
+      password: '',
+      passwordRequired: !!(file && entry?.passwordRequired),
+      sensitive: !!entry?.sensitive,
+      asset: entry?.asset ?? null,
+      assetSensitive: !!entry?.sensitive,
+      convertedPdf: entry?.convertedPdf ?? null,
+      assetPage: 1,
+      previewPath: '',
+      uploadProgress: 0,
+    })
+  },
+
+  updateImportRows() {
+    this.setData({
+      importRows: imports.map((entry) => ({
+        id: entry.id,
+        name: entry.file.name,
+        size: readableSize(entry.file.size),
+        state: entry.convertedPdf ? '已转换' : entry.asset?.pageCount === 0 ? '待转换'
+          : entry.asset ? '已上传' : entry.passwordRequired ? '需要密码'
+            : entry.error ? '待重试' : '待上传',
+      })),
+      pendingImportCount: imports.filter(({ asset }) => !asset).length,
+      printableImportCount: imports.filter((entry) => !!printableImport(entry)).length,
+    })
+  },
+
+  selectImportedFile(event: WechatMiniprogram.CustomEvent) {
+    if (this.data.transferBusy || this.data.printBusy || this.data.selectingFile || this.data.pairingBusy) return
+    const entry = imports.find(({ id }) => id === Number(event.currentTarget.dataset.id))
+    if (!entry || entry.id === this.data.activeImportId) return
+    this.showImport(entry)
+    this.setData({ transferMessage: entry.error ?? '' })
+  },
+
+  removeImportedFile(event: WechatMiniprogram.CustomEvent) {
+    if (this.data.transferBusy || this.data.printBusy || this.data.selectingFile || this.data.pairingBusy) return
+    const index = imports.findIndex(({ id }) => id === Number(event.currentTarget.dataset.id))
+    if (index < 0) return
+    const [removed] = imports.splice(index, 1)
+    if (removed.id === this.data.activeImportId) {
+      this.showImport(imports[Math.min(index, imports.length - 1)])
+      this.setData({ transferMessage: '' })
+    }
+    this.updateImportRows()
+  },
+
+  openImportedBatch() {
+    if (!companion || this.data.transferBusy || this.data.printBusy || this.data.pairingBusy || this.data.selectingFile
+      || this.data.connectionStatus !== 'online') return
+    const files = imports.flatMap((entry) => {
+      const file = printableImport(entry)
+      return file ? [file] : []
+    })
+    if (files.length < 2) return
+    const hubId = companion.hubId
+    wx.navigateTo({
+      url: '/pages/library/index?fromImport=1',
+      success: ({ eventChannel }) => eventChannel.emit(batchImportEvent, { hubId, files }),
+      fail: () => this.setData({ transferMessage: '暂时无法打开批量打印。可在「文件与历史」中重新选择已上传的文件。' }),
+    })
   },
 
   markSensitive(event: WechatMiniprogram.SwitchChange) {
-    this.setData({ sensitive: event.detail.value })
+    const entry = imports.find(({ id }) => id === this.data.activeImportId)
+    if (!entry || entry.asset || entry.passwordRequired || this.data.transferBusy) return
+    entry.sensitive = event.detail.value
+    this.setData({ sensitive: entry.sensitive })
   },
 
   editPassword(event: WechatMiniprogram.Input) {
@@ -685,57 +901,100 @@ Page({
   },
 
   async uploadSelected() {
-    const file = chosen
-    if (!file || this.data.selectingFile || this.data.transferBusy || this.data.pairingBusy || this.data.connectionStatus !== 'online') return
-    const password = this.data.password
-    const sensitive = this.data.sensitive || this.data.passwordRequired
-    if (this.data.passwordRequired && !password) {
-      this.setData({ transferMessage: '请输入本次转换使用的 PDF 密码。' })
-      return
-    }
+    const entry = imports.find(({ id }) => id === this.data.activeImportId)
+    if (entry && !entry.asset) await this.uploadImports([entry], false)
+  },
+
+  async uploadAllSelected() {
+    const pending = imports.filter(({ asset }) => !asset)
+    if (pending.length > 0) await this.uploadImports(pending, pending.length > 1)
+  },
+
+  async uploadImports(entries: ImportedFile[], batch: boolean) {
     const device = companion
-    let needsConversion = false
-    this.setData({ transferBusy: true, transferMessage: '', uploadProgress: 0, password: '' })
+    if (!device || this.data.selectingFile || this.data.transferBusy || this.data.pairingBusy
+      || this.data.printBusy || this.data.connectionStatus !== 'online') return
+    const passwordFor = this.data.activeImportId
+    const activePassword = this.data.password
+    const current = { cancelled: false }
+    uploadSession = current
+    const isCurrent = () => uploadSession === current && companion === device
+    this.setData({ transferBusy: true, transferMessage: '', uploadingBatch: batch })
+    let completed = 0
+    let message = ''
     try {
-      if (!await this.allowSensitive(sensitive, '上传') || companion !== device) return
-      this.setData({ uploading: true })
-      const transfer = requireTransport().upload(
-        file,
-        { sensitive, cleartextOnce: this.data.isHttp && sensitive },
-        (progress) => this.setData({ uploadProgress: progress }),
-        password,
-      )
-      uploadTask = transfer.task
-      const asset = await transfer.result
-      if (companion !== device) return
-      chosen = undefined
-      needsConversion = asset.pageCount === 0
-      this.setData({
-        fileName: '',
-        fileSize: '',
-        sensitive: false,
-        passwordRequired: false,
-        asset,
-        convertedPdf: null,
-        assetSensitive: sensitive,
-        assetPage: 1,
-        previewPath: '',
-        transferMessage: '文件已传送至 Mac。',
-      })
-    } catch (error) {
-      const passwordError = error instanceof HubError && ['PDF_PASSWORD_REQUIRED', 'PDF_PASSWORD_INVALID'].includes(error.code)
-      this.setData({
-        transferMessage: `上传失败。${messageFrom(error)}`,
-        ...(passwordError ? { passwordRequired: true, sensitive: true } : {}),
-      })
+      for (const entry of entries) {
+        if (current.cancelled || !isCurrent()) break
+        this.showImport(entry)
+        const password = entry.id === passwordFor ? activePassword : ''
+        if (entry.passwordRequired && !password) {
+          message = '请输入此 PDF 的打开密码后继续上传。'
+          break
+        }
+        try {
+          const sensitive = entry.sensitive || entry.passwordRequired
+          if (!await this.allowSensitive(sensitive, '上传') || !isCurrent()) {
+            message = '该文件暂未上传，可稍后继续。'
+            break
+          }
+          if (current.cancelled) break
+          this.setData({ uploading: true, uploadProgress: 0 })
+          const transfer = requireTransport().upload(
+            entry.file,
+            { sensitive, cleartextOnce: this.data.isHttp && sensitive },
+            (progress) => {
+              if (isCurrent()) this.setData({ uploadProgress: progress })
+            },
+            password,
+          )
+          uploadTask = transfer.task
+          const asset = await transfer.result
+          if (!isCurrent()) return
+          entry.asset = asset
+          entry.sensitive = sensitive
+          entry.error = undefined
+          completed++
+          this.showImport(entry)
+          this.updateImportRows()
+        } catch (error) {
+          if (!isCurrent()) return
+          if (current.cancelled || (error instanceof HubError && error.code === 'CANCELLED')) {
+            current.cancelled = true
+            break
+          }
+          const passwordError = error instanceof HubError && ['PDF_PASSWORD_REQUIRED', 'PDF_PASSWORD_INVALID'].includes(error.code)
+          if (passwordError) {
+            entry.passwordRequired = true
+            entry.sensitive = true
+          }
+          entry.error = messageFrom(error)
+          message = '上传失败。' + entry.error
+          this.showImport(entry)
+          this.updateImportRows()
+          break
+        } finally {
+          if (isCurrent()) {
+            uploadTask = undefined
+            this.setData({ uploading: false })
+          }
+        }
+      }
     } finally {
-      uploadTask = undefined
-      this.setData({ transferBusy: false, uploading: false })
+      if (isCurrent()) {
+        uploadSession = undefined
+        if (current.cancelled) message = '已停止上传。已完成的文件仍可使用。'
+        if (batch && completed) message = '本次已上传 ' + completed + ' 项。' + message
+        if (!message && completed) message = '文件已传送至 Mac。'
+        this.setData({ transferBusy: false, uploading: false, uploadingBatch: false, transferMessage: message })
+      }
     }
-    if (needsConversion) await this.startConversion()
+    if (!batch && completed && !current.cancelled && companion === device && entries[0].asset?.pageCount === 0) {
+      await this.startConversion()
+    }
   },
 
   abortUpload() {
+    if (uploadSession) uploadSession.cancelled = true
     uploadTask?.abort()
   },
 
@@ -808,15 +1067,19 @@ Page({
       return
     }
     if (task.state === 'Succeeded' && task.pdfAssetId && task.pageCount && task.pageCount > 0) {
+      const convertedPdf: ConvertedPdf = {
+        assetId: task.pdfAssetId,
+        mime: 'application/pdf',
+        pageCount: task.pageCount,
+        warning: formatWarnings(task.warnings ?? []),
+      }
+      const entry = imports.find(({ asset }) => asset && asset.assetId === this.data.asset?.assetId)
+      if (entry) entry.convertedPdf = convertedPdf
       this.setData({
-        convertedPdf: {
-          assetId: task.pdfAssetId,
-          mime: 'application/pdf',
-          pageCount: task.pageCount,
-          warning: formatWarnings(task.warnings ?? []),
-        },
+        convertedPdf,
         assetPage: 1,
       })
+      this.updateImportRows()
       this.finishConversion('转换完成。可预览或下载 PDF。')
     } else {
       this.finishConversion(task.state === 'Cancelled' ? '已取消转换。'
@@ -934,6 +1197,7 @@ Page({
   },
 
   async selectPrinter(event: WechatMiniprogram.PickerChange) {
+    if (this.data.printerLoading || this.data.printBusy) return
     await this.loadCapabilities(Number(event.detail.value))
   },
 
@@ -961,7 +1225,7 @@ Page({
         comboIndex: previousIndex,
       })
       if (!combinations.length) {
-        this.setData({ printMessage: '此队列尚无实测通过的组合。可选择 PDF 导出，或在 Mac 上完成 AirPrint 实测。' })
+        this.setData({ printMessage: '已找到打印机。要从轻印提交打印，请先在 Mac 上验证纸型和出纸方式，或选择 PDF 导出。' })
       } else if (previousIndex < 0) {
         this.setData({ printMessage: '先前使用的打印组合已变化。请重新选择。' })
       }
@@ -994,7 +1258,8 @@ Page({
 
   async producePreview() {
     const asset = this.data.convertedPdf ?? this.data.asset
-    if (!asset || asset.pageCount === 0 || this.data.printBusy || savedPrint) return
+    if (!asset || asset.pageCount === 0 || this.data.printBusy || this.data.transferBusy || savedPrint
+      || (this.data.printerLoading && this.data.printerIndex > 0)) return
     const printer = printerList[this.data.printerIndex - 1]
     const combination = combinations[this.data.comboIndex]
     const sensitive = this.data.assetSensitive

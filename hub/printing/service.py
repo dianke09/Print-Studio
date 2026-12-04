@@ -176,10 +176,13 @@ class PrintService:
             isinstance(reason, str) and reason.startswith(("offline", "unable-to-connect"))
             for reason in reasons
         )
+        names = queue.ipp_attributes.get("printer-info", [])
+        label = names[0] if names and isinstance(names[0], str) else ""
+        display_name = "".join(character for character in label[:160] if character.isprintable()).strip()
         return {
             "id": queue.id,
             "printerId": queue.id,
-            "displayName": queue.name,
+            "displayName": display_name or queue.name,
             "queueName": queue.name,
             "default": queue.default,
             "adapter": self.adapter.name,
@@ -195,8 +198,19 @@ class PrintService:
         }
 
     def list_printers(self) -> list[dict]:
-        queues = sorted(self.adapter.discover(), key=lambda queue: (not queue.default, queue.name))
-        return [self._details(queue) for queue in queues]
+        return self.printer_inventory()["printers"]
+
+    def printer_inventory(self) -> dict:
+        if isinstance(self.adapter, CUPSAdapter):
+            queues, state = self.adapter.discover_status()
+        else:
+            queues = self.adapter.discover()
+            state = "ready" if queues else "empty"
+        code = {"empty": "CUPS_NO_QUEUES", "unavailable": "CUPS_NOT_MACOS", "error": "CUPS_QUERY_FAILED"}.get(state)
+        return {
+            "printers": [self._details(queue) for queue in sorted(queues, key=lambda queue: (not queue.default, queue.name))],
+            "discovery": {"state": state, "code": code},
+        }
 
     def capabilities(self, printer_id: str) -> dict:
         for queue in self.adapter.discover():
