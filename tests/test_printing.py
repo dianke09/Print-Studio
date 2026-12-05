@@ -12,6 +12,7 @@ from hub.printing import CUPSAdapter, MockPrinterAdapter, PrintError, PrintServi
 from hub.printing import cups
 from hub.printing.ipp import decode_job_groups
 from hub.printing.mock import mock_capability_profile
+from hub.printing.profile import A4, read_verified_profile
 
 
 @pytest.fixture
@@ -167,6 +168,34 @@ def test_unverified_profile_cannot_print(tmp_path):
     with pytest.raises(PrintError) as unsupported:
         service.prepare_options(adapter.queue.id, {}, "unverified")
     assert unsupported.value.code == "PRINT_CAPABILITY_UNVERIFIED"
+
+
+def test_saved_a4_options_and_version_take_priority_over_queue_presets(tmp_path, monkeypatch):
+    mock = MockPrinterAdapter()
+    mock.queue = replace(mock.queue, ipp_attributes={
+        "media-supported": [A4],
+        "sides-supported": ["one-sided", "two-sided-long-edge"],
+        "print-scaling-supported": ["none"],
+    })
+    adapter = CUPSAdapter()
+    monkeypatch.setattr(adapter, "discover_status", lambda: ([mock.queue], "ready"))
+    profile = mock_capability_profile(mock)
+    verified = profile["verifiedCombinations"][0]
+    verified["spec"]["orientation"] = "portrait"
+    profile_path = tmp_path / "capability-profile.json"
+    profile_contents = json.dumps(profile).encode()
+    profile_path.write_bytes(profile_contents)
+    version, _, _ = read_verified_profile(profile_path, mock.queue, require_airprint=True)
+
+    service = PrintService(tmp_path / "test.sqlite3", profile_path, adapter=adapter)
+    caps = service.capabilities(mock.queue.id)
+    assert caps["capVersion"] == version != "unverified"
+    assert caps["capabilityState"] == "verified"
+    assert [item["spec"]["duplex"] for item in caps["automaticCombinations"]] == ["long"]
+    assert service.prepare_options(mock.queue.id, verified["spec"], version) == verified["options"]
+    long_edge = {**verified["spec"], "duplex": "long"}
+    assert service.prepare_options(mock.queue.id, long_edge, version)["sides"] == "two-sided-long-edge"
+    assert profile_path.read_bytes() == profile_contents
 
 
 def test_invalid_profile_cannot_advertise_scaled_or_unknown_options(printing):

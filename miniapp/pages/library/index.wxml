@@ -68,13 +68,13 @@
         <view class="field">
           <text>输出方式</text>
           <picker mode="selector" range="{{batchPrinterLabels}}" value="{{batchPrinterIndex}}" bindchange="chooseBatchPrinter" disabled="{{busy || pendingPrint}}">
-            <view class="input picker-input">{{batchPrinterLabels[batchPrinterIndex]}}</view>
+            <view class="input picker-input"><text class="picker-value">{{batchPrinterLabels[batchPrinterIndex]}}</text></view>
           </picker>
         </view>
         <view wx:if="{{batchPrinterIndex}}" class="field">
-          <text>已验证的打印组合</text>
+          <text>打印设置</text>
           <picker mode="selector" range="{{batchCombinationLabels}}" value="{{batchCombinationIndex}}" bindchange="chooseBatchCombination" disabled="{{busy || pendingPrint}}">
-            <view class="input picker-input">{{batchCombinationLabels[batchCombinationIndex]}}</view>
+            <view class="input picker-input"><text class="picker-value">{{batchCombinationLabels[batchCombinationIndex]}}</text></view>
           </picker>
         </view>
         <text class="muted">按顺序处理全部页，每个文件输出一份。</text>

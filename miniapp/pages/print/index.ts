@@ -48,12 +48,12 @@ interface ImportRow {
 }
 
 type Duplex = VerifiedSpec['duplex']
-type CapabilityState = 'none' | 'loading' | 'verified' | 'unverified' | 'error'
+type CapabilityState = 'none' | 'loading' | 'ready' | 'unavailable' | 'upgrade' | 'error'
 
 const duplexChoices = [
   { value: 'simplex', label: '单面' },
-  { value: 'long', label: '双面 · 长边' },
-  { value: 'short', label: '双面 · 短边' },
+  { value: 'long', label: '长边双面' },
+  { value: 'short', label: '短边双面' },
 ] as const
 
 const defaultSpec: VerifiedSpec = {
@@ -95,6 +95,10 @@ const printerStates: Record<string, string> = {
   unknown: '状态未知',
 }
 
+const colorLabels: Record<string, string> = { auto: '自动', mono: '黑白', color: '彩色' }
+const qualityLabels: Record<string, string> = { draft: '草稿质量', normal: '标准质量', high: '高质量' }
+const trayLabels: Record<string, string> = { auto: '自动进纸', manual: '手动进纸' }
+
 function printerStatus(printer: Printer): string {
   if (printer.queueStatus === 'stopped' || printer.queueStatus === 'paused') return '队列已暂停'
   if (printer.status === 'offline') return '打印机脱机'
@@ -105,14 +109,31 @@ function printerStatus(printer: Printer): string {
 function printerInventoryMessage(inventory: PrinterInventory): string {
   switch (inventory.discovery?.state) {
     case 'error':
-      return '轻印 Hub 读取 Mac 打印队列失败。请在 Mac 终端运行轻印诊断后重试。'
+      return '暂时无法读取 Mac 的打印队列。请在 Mac 确认系统能看到打印机，再刷新。'
     case 'unavailable':
       return '当前 Hub 无法使用 macOS 打印队列。请核对轻印连接的是装有打印机的 Mac。'
     case 'empty':
-      return 'Mac 暂未返回打印队列。如果系统已经能打印，请查看连接诊断。'
+      return 'Mac 暂未返回打印队列。请在 Mac 的「打印机与扫描仪」中添加打印机后刷新。'
     default:
       return inventory.printers.length ? '' : 'Hub 暂未返回队列。如果 Mac 已经能打印，请升级 Mac 上的轻印 Hub 后刷新。'
   }
+}
+
+function hasPrintSettings(printer: Printer): boolean {
+  return !!printer.capVersion && printer.capVersion !== 'unverified'
+}
+
+function canChoosePrinter(printer: Printer): boolean {
+  return printer.acceptingJobs !== false && printer.status !== 'offline'
+    && printer.queueStatus !== 'stopped' && printer.queueStatus !== 'paused'
+}
+
+function defaultPrinterIndex(printers: Printer[]): number {
+  const available = printers.filter(canChoosePrinter)
+  const ready = available.filter(hasPrintSettings)
+  const candidates = ready.length ? ready : available
+  const printer = candidates.find(({ default: preferred }) => preferred) ?? candidates[0]
+  return printer ? printers.indexOf(printer) + 1 : 0
 }
 
 let companion: Companion | undefined
@@ -130,6 +151,7 @@ let uploadSession: { cancelled: boolean } | undefined
 let printerList: Printer[] = []
 let combinations: Capability['verifiedCombinations'] = []
 let connectedCapVersion = ''
+let preferredPrinterId: string | undefined
 let savedPrint: SavedPrint | undefined
 
 function clearImports(): void {
@@ -172,6 +194,20 @@ function draftKey(device: Companion): string {
   return `print-studio.print-draft.v1.${device.hubId}`
 }
 
+function printerPreferenceKey(device: Companion): string {
+  return 'print-studio.print-printer.v1.' + device.hubId
+}
+
+function printerPreference(device: Companion): string | undefined {
+  if (preferredPrinterId !== undefined) return preferredPrinterId
+  try {
+    const stored = wx.getStorageSync<{ printerId?: unknown } | undefined>(printerPreferenceKey(device))
+    return typeof stored?.printerId === 'string' ? stored.printerId : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function saveDraft(value: SavedPrint): void {
   if (companion) wx.setStorageSync(draftKey(companion), value)
   savedPrint = value
@@ -193,24 +229,40 @@ function uuid(): Promise<string> {
   })
 }
 
-function choiceLabel(spec: VerifiedSpec, includeDuplex = true): string {
-  const sides = { simplex: '单面', long: '长边双面', short: '短边双面' }
-  const colors: Record<string, string> = { auto: '自动', mono: '黑白', color: '彩色' }
+function choiceLabel(spec: VerifiedSpec): string {
   return [
     spec.paper.replace(/^iso_a4_210x297mm$/, 'A4'),
     spec.mediaType === 'plain' ? '普通纸' : spec.mediaType,
-    spec.tray === 'auto' ? '自动进纸' : spec.tray,
-    colors[spec.colorMode] ?? spec.colorMode,
-    ...(includeDuplex ? [sides[spec.duplex]] : []),
+    trayLabels[spec.tray] ?? spec.tray,
+    colorLabels[spec.colorMode] ?? spec.colorMode,
     spec.orientation === 'landscape' ? '横向' : spec.orientation === 'portrait' ? '纵向' : '自动方向',
     spec.scale === 'actual' ? '实际尺寸' : '适合纸张',
-    spec.quality === 'normal' ? '标准质量' : spec.quality,
+    qualityLabels[spec.quality] ?? spec.quality,
     spec.borderless ? '无边距' : '有边距',
   ].join(' / ')
 }
 
 function matchingCombination(left: VerifiedSpec, right: VerifiedSpec): boolean {
   return (Object.keys(defaultSpec) as (keyof VerifiedSpec)[]).every((field) => left[field] === right[field])
+}
+
+function ordinaryA4(spec: VerifiedSpec): boolean {
+  return spec.paper === defaultSpec.paper && spec.mediaType === 'plain' && spec.tray === 'auto' && spec.colorMode === 'auto'
+    && spec.scale === 'fit' && spec.quality === 'normal' && !spec.borderless
+    && spec.orientation !== 'landscape'
+}
+
+function compactCombo(spec: VerifiedSpec): string {
+  const paper = spec.paper.replace(/^iso_a4_210x297mm$/, 'A4')
+  const media = spec.mediaType === 'plain' ? '普通纸' : spec.mediaType
+  const orientation = { auto: '自动方向', portrait: '纵向', landscape: '横向' }[spec.orientation]
+  const details = [paper + ' ' + media, orientation]
+  if (spec.colorMode !== 'auto') details.push(colorLabels[spec.colorMode] ?? spec.colorMode)
+  if (spec.quality !== 'normal') details.push(qualityLabels[spec.quality] ?? spec.quality)
+  if (spec.tray !== 'auto') details.push(trayLabels[spec.tray] ?? spec.tray)
+  if (spec.scale === 'actual') details.push('实际尺寸')
+  if (spec.borderless) details.push('无边距')
+  return details.join(' · ')
 }
 
 function normalizedState(state: string): string {
@@ -267,18 +319,18 @@ Page({
     conversionCancelling: false,
     previewPath: '',
     assetPage: 1,
-    printers: [] as { id: string; name: string; queueName: string; status: string; verified: boolean; default: boolean }[],
+    printers: [] as { id: string; name: string; status: string; default: boolean }[],
     printerOptions: ['PDF 导出'],
     printerIndex: 0,
     printerLoading: false,
     printerMessage: '',
     printerDiagnostic: '',
     capabilityState: 'none' as CapabilityState,
-    setupPrintCommand: '',
     duplex: '' as Duplex | '',
     duplexOptions: [] as (typeof duplexChoices)[number][],
     comboOptions: [] as string[],
     comboIndex: 0,
+    comboSummary: '',
     printBusy: false,
     ready: null as PrintPreview | null,
     readyImage: '',
@@ -332,6 +384,7 @@ Page({
     printerList = []
     combinations = []
     connectedCapVersion = ''
+    preferredPrinterId = undefined
     clearJobTimer()
     clearConversion()
     clearImports()
@@ -364,8 +417,6 @@ Page({
       await checkCompanion(device)
       if (companion !== device) return
       this.setData({ connectionStatus: 'online' })
-      await this.refreshPrinters()
-      if (companion !== device) return
       if (!savedPrint) {
         savedPrint = wx.getStorageSync<SavedPrint | undefined>(draftKey(device)) || undefined
         if (savedPrint?.preview) {
@@ -379,6 +430,8 @@ Page({
           })
         }
       }
+      await this.refreshPrinters()
+      if (companion !== device) return
       if (savedPrint?.jobId) void this.refreshJob()
       if (pendingConversion) void this.refreshConversion()
     } catch (error) {
@@ -404,22 +457,29 @@ Page({
       if (companion !== device) return
       const { printers, discovery } = inventory
       printerList = printers
-      const selectedIndex = selectedId ? printers.findIndex((printer) => printer.id === selectedId) + 1 : 0
+      const preferredId = savedPrint?.printerId ?? printerPreference(device)
+      const preferredIndex = preferredId
+        ? printers.findIndex((printer) => printer.id === preferredId && (savedPrint || canChoosePrinter(printer))) + 1
+        : 0
+      let selectedIndex = 0
+      if (selectedId) {
+        selectedIndex = printers.findIndex((printer) => printer.id === selectedId) + 1
+      } else if (preferredId !== '') {
+        selectedIndex = preferredIndex || (savedPrint ? 0 : defaultPrinterIndex(printers))
+      }
       this.setData({
         hasPrinter: printers.length > 0,
         printers: printers.map((printer) => ({
           id: printer.id,
           name: printer.displayName,
-          queueName: printer.queueName ?? '',
           status: printerStatus(printer),
-          verified: !!printer.capVersion && printer.capVersion !== 'unverified',
           default: printer.default === true,
         })),
         printerOptions: ['PDF 导出', ...printers.map((printer) => printer.displayName)],
         printerMessage: printerInventoryMessage(inventory),
         printerDiagnostic: discovery?.code ?? '',
       })
-      if (selectedIndex > 0) await this.loadCapabilities(selectedIndex, true)
+      if (selectedIndex > 0) await this.loadCapabilities(selectedIndex, !!selectedId)
       else if (selectedId) {
         await this.loadCapabilities(0)
         if (companion === device) this.setData({ printMessage: '先前选择的打印队列已不可用，已切换为 PDF 导出。' })
@@ -459,6 +519,7 @@ Page({
     printerList = []
     combinations = []
     connectedCapVersion = ''
+    preferredPrinterId = undefined
     this.resetImports()
     clearConversion()
     this.resetPrint()
@@ -474,11 +535,11 @@ Page({
       printerMessage: '',
       printerDiagnostic: '',
       capabilityState: 'none',
-      setupPrintCommand: '',
       duplex: '',
       duplexOptions: [],
       comboOptions: [],
       comboIndex: 0,
+      comboSummary: '',
       hasPrinter: false,
       asset: null,
       convertedPdf: null,
@@ -980,8 +1041,18 @@ Page({
   },
 
   async selectPrinter(event: WechatMiniprogram.PickerChange) {
-    if (this.data.printerLoading || this.data.printBusy) return
-    await this.loadCapabilities(Number(event.detail.value))
+    const device = companion
+    const index = Number(event.detail.value)
+    if (!device || this.data.printerLoading || this.data.printBusy
+      || !Number.isInteger(index) || index < 0 || index > printerList.length) return
+    const printerId = printerList[index - 1]?.id ?? ''
+    preferredPrinterId = printerId
+    try {
+      wx.setStorageSync(printerPreferenceKey(device), { printerId })
+    } catch {
+      // Keep the selection in this screen even if local storage is unavailable.
+    }
+    await this.loadCapabilities(index)
   },
 
   async loadCapabilities(index: number, preserveSelection = false) {
@@ -993,37 +1064,36 @@ Page({
     connectedCapVersion = ''
     combinations = []
     this.setData({
-      printerIndex: index, capabilityState: printer ? 'loading' : 'none', setupPrintCommand: '',
-      duplex: '', duplexOptions: [], comboIndex: 0, comboOptions: [], printMessage: '',
+      printerIndex: index, capabilityState: printer ? 'loading' : 'none',
+      duplex: '', duplexOptions: [], comboIndex: 0, comboOptions: [], comboSummary: '', printMessage: '',
     })
     if (!printer) return
     this.setData({ printBusy: true })
     try {
-      const capability = await requireTransport().request<Capability>(
-        '/printers/' + encodeURIComponent(printer.id) + '/capabilities',
-      )
+      const capability: Capability = printer.verifiedCombinations === undefined
+        ? await requireTransport().request<Capability>('/printers/' + encodeURIComponent(printer.id) + '/capabilities')
+        : { ...printer, verifiedCombinations: printer.verifiedCombinations }
       if (device !== companion || index !== this.data.printerIndex) return
-      if (capability.capVersion === 'unverified' || capability.verifiedCombinations.length === 0) {
-        const queue = printer.queueName ?? ''
+      const available = [...capability.verifiedCombinations, ...(capability.automaticCombinations ?? [])]
+      if (!capability.capVersion || capability.capVersion === 'unverified' || available.length === 0) {
         this.setData({
-          capabilityState: 'unverified',
-          setupPrintCommand: /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(queue) ? './deploy/ctl setup-a4 --queue ' + queue : '',
+          capabilityState: capability.automaticCombinations === undefined ? 'upgrade' : 'unavailable',
         })
         return
       }
       connectedCapVersion = capability.capVersion
-      combinations = capability.verifiedCombinations
+      combinations = available
       const options = duplexChoices.filter(({ value }) => combinations.some(({ spec }) => spec.duplex === value))
       if (options.length === 0) throw new Error('Mac 没有返回可用的单双面选项，请刷新打印机。')
       const duplex = reviewing
         ? (options.some(({ value }) => value === previousDuplex) ? previousDuplex : '')
         : options[0].value
-      this.setData({ capabilityState: 'verified', duplexOptions: options })
+      this.setData({ capabilityState: 'ready', duplexOptions: options })
       this.setDuplexSelection(duplex, previous, !reviewing)
       if (reviewing && !duplex) {
         this.setData({ printMessage: '先前使用的单双面方式已变化。请选择当前可用的方式。' })
       } else if (reviewing && this.data.comboIndex === 0) {
-        this.setData({ printMessage: '请从当前实测组合中重新选择。' })
+        this.setData({ printMessage: '请从当前可用的打印选项中重新选择。' })
       }
     } catch (error) {
       if (device === companion && index === this.data.printerIndex) {
@@ -1040,11 +1110,17 @@ Page({
 
   setDuplexSelection(duplex: Duplex | '', preferred?: VerifiedSpec, defaultFirst = true) {
     const filtered = combinations.filter(({ spec }) => spec.duplex === duplex)
-    const preferredIndex = preferred ? filtered.findIndex(({ spec }) => matchingCombination(spec, preferred)) : -1
+    let index = preferred ? filtered.findIndex(({ spec }) => matchingCombination(spec, preferred)) : -1
+    if (index < 0 && defaultFirst) {
+      index = filtered.findIndex(({ spec }) => ordinaryA4(spec))
+      if (index < 0 && filtered.length === 1) index = 0
+    }
+    const selected = filtered[index]?.spec
     this.setData({
       duplex,
-      comboOptions: filtered.length > 0 ? ['选择实测组合', ...filtered.map(({ spec }) => choiceLabel(spec, false))] : [],
-      comboIndex: preferredIndex >= 0 ? preferredIndex + 1 : Number(defaultFirst && filtered.length > 0),
+      comboOptions: filtered.length > 0 ? ['选择打印设置', ...filtered.map(({ spec }) => choiceLabel(spec))] : [],
+      comboIndex: index + 1,
+      comboSummary: selected ? compactCombo(selected) : '',
     })
   },
 
@@ -1053,13 +1129,17 @@ Page({
     const option = this.data.duplexOptions.find(({ value }) => value === event.currentTarget.dataset.duplex)
     if (!option || this.data.duplex === option.value) return
     const previous = this.selectedCombination()?.spec
-    this.setDuplexSelection(option.value, previous ? { ...previous, duplex: option.value } : undefined, !previous)
+    this.setDuplexSelection(option.value, previous ? { ...previous, duplex: option.value } : undefined)
     this.setData({ printMessage: '' })
   },
 
   selectCombination(event: WechatMiniprogram.PickerChange) {
     if (this.data.printBusy || this.data.printerLoading) return
-    this.setData({ comboIndex: Number(event.detail.value), printMessage: '' })
+    const index = Number(event.detail.value)
+    if (!Number.isInteger(index) || index < 0 || index >= this.data.comboOptions.length) return
+    this.setData({ comboIndex: index, printMessage: '' })
+    const selected = this.selectedCombination()?.spec
+    this.setData({ comboSummary: selected ? compactCombo(selected) : '' })
   },
 
   editCopies(event: WechatMiniprogram.Input) {
@@ -1083,7 +1163,8 @@ Page({
   },
 
   async previewAsPdf() {
-    if (this.data.printerIndex > 0 && this.data.capabilityState === 'unverified') {
+    const state = this.data.capabilityState
+    if (this.data.printerIndex > 0 && (state === 'unavailable' || state === 'upgrade')) {
       await this.buildPreview(true)
     }
   },
@@ -1099,8 +1180,8 @@ Page({
     const sensitive = this.data.assetSensitive
     const copies = Number(this.data.copies)
     if (!pdfOnly && this.data.printerIndex > 0
-      && (!printer || !combination || this.data.capabilityState !== 'verified' || !connectedCapVersion)) {
-      this.setData({ printMessage: '请使用实测通过的打印组合或选择 PDF 导出。' })
+      && (!printer || !combination || this.data.capabilityState !== 'ready' || !connectedCapVersion)) {
+      this.setData({ printMessage: '请选择可用的打印设置，或选择 PDF 导出。' })
       return
     }
     if (!Number.isInteger(copies) || copies < 1 || copies > 99) {
@@ -1127,7 +1208,8 @@ Page({
       }, sensitive && this.data.isHttp ? { 'X-PrintStudio-Allow-Cleartext': 'once' } : undefined, 60000)
       if (companion !== device) return
       const photoPaper = /photo|index-4x6|5x7/i.test(spec.paper)
-      const summary = printer ? `${printer.displayName} · ${choiceLabel(spec)}` : `PDF 导出 · ${choiceLabel(spec)}`
+      const sideLabel = duplexChoices.find(({ value }) => value === spec.duplex)?.label ?? '单面'
+      const summary = [printer?.displayName ?? 'PDF 导出', compactCombo(spec), sideLabel].join(' · ')
       saveDraft({
         preview: ready,
         sensitive,

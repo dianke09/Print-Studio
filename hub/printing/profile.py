@@ -50,6 +50,11 @@ ENUM_FIELDS = {
     "scale": {"fit", "actual", "custom"},
     "orientation": {"auto", "portrait", "landscape"},
 }
+_A4_SIDES = {
+    "simplex": ("one-sided", "None"),
+    "long": ("two-sided-long-edge", "DuplexNoTumble"),
+    "short": ("two-sided-short-edge", "DuplexTumble"),
+}
 
 
 def combine_spec(spec: dict) -> dict:
@@ -68,9 +73,111 @@ def apply_conservative_rules(spec: dict) -> None:
         spec["paper"] != A4 or spec["mediaType"] not in {"plain", "recycled"}
         or spec["borderless"]
     ):
-        raise PrintError(422, "UNSUPPORTED_MEDIA", "双面仅允许已实测的 A4 普通纸或再生纸组合。")
+        raise PrintError(422, "UNSUPPORTED_MEDIA", "双面仅适用于支持的 A4 普通纸或再生纸组合。")
     if spec["paper"] == PHOTO_L and spec["tray"] != "manual":
         raise PrintError(422, "UNSUPPORTED_MEDIA", "Photo-L 必须使用手动进纸。")
+
+
+def _option(queue: PrinterQueue, name: str, *allowed: str) -> tuple[str, str] | None:
+    for key, choices in queue.raw_options.items():
+        if key.casefold() == name.casefold():
+            values = {choice.lstrip("*") for choice in choices}
+            return next(((key, value) for value in allowed if value in values), None)
+    values = {str(value) for value in queue.ipp_attributes.get(f"{name.casefold()}-supported", [])}
+    return next(((name, value) for value in allowed if value in values), None)
+
+
+def a4_driver_options(queue: PrinterQueue, mode: str) -> dict[str, str]:
+    ipp_sides, ppd_duplex = _A4_SIDES[mode]
+    advertised_paper = queue.ipp_attributes.get("media-supported", [])
+    if advertised_paper and A4 not in advertised_paper:
+        raise ValueError("系统队列未报告支持普通 A4 纸。")
+    paper = _option(queue, "media", A4, "A4") or _option(queue, "PageSize", "A4")
+    if paper is None:
+        raise ValueError("无法从当前队列确认普通 A4 纸的选项。")
+
+    advertised_sides = queue.ipp_attributes.get("sides-supported", [])
+    if advertised_sides and ipp_sides not in advertised_sides:
+        raise ValueError("系统队列未报告支持这种出纸方式。")
+    sides = _option(queue, "sides", ipp_sides) or _option(queue, "Duplex", ppd_duplex)
+    if sides is None:
+        raise ValueError("无法从当前队列确认这种出纸方式的选项。")
+
+    scaling = _option(queue, "print-scaling", "none") or _option(queue, "scaling", "100")
+    raw_keys = {key.casefold() for key in queue.raw_options}
+    if scaling is None:
+        if any(queue.ipp_attributes.get(f"{key}-supported") or key in raw_keys
+               for key in ("print-scaling", "scaling")):
+            raise ValueError("系统队列报告的缩放选项无法关闭二次缩放。")
+        # Some queues omit scaling capabilities but accept this legacy option.
+        # The automatic combination is limited to fit; precision requires physical verification.
+        scaling = ("scaling", "100")
+
+    options = dict((paper, sides, scaling))
+    plain = _option(queue, "media-type", "stationery", "plain") or _option(queue, "MediaType", "Plain", "PlainPaper")
+    if plain is not None:
+        options[plain[0]] = plain[1]
+    elif queue.ipp_attributes.get("media-type-supported"):
+        raise ValueError("系统队列未报告普通纸介质选项。")
+    tray = _option(queue, "media-source", "auto") or _option(queue, "InputSlot", "Auto", "AutoSelect", "Automatic")
+    if tray is not None:
+        options[tray[0]] = tray[1]
+    for fit_option in ("fit-to-page", "fitplot"):
+        if fit_option in raw_keys:
+            disabled = _option(queue, fit_option, "false", "off", "0")
+            if disabled is None:
+                raise ValueError("系统队列的自动缩放选项无法关闭。")
+            options[disabled[0]] = disabled[1]
+    return options
+
+
+def _manual_tray(value: str) -> bool:
+    key = value.lstrip("*").casefold().replace("-", "").replace("_", "")
+    return key.startswith(("manual", "bypass"))
+
+
+def _ordinary_automatic_feed(queue: PrinterQueue, options: dict[str, str]) -> bool:
+    raw = {key.casefold(): values for key, values in queue.raw_options.items()}
+    ipp = queue.ipp_attributes
+    media = (
+        (ipp.get("media-type-supported", []), {"stationery", "plain"}),
+        (raw.get("media-type", []), {"stationery", "plain"}),
+        (raw.get("mediatype", []), {"plain", "plainpaper"}),
+    )
+    if any(choices and not allowed.intersection(str(value).lstrip("*").casefold() for value in choices)
+           for choices, allowed in media):
+        return False
+
+    ppd_sources = raw.get("media-source", []), raw.get("inputslot", [])
+    sources = (*ppd_sources, ipp.get("media-source-supported", []))
+    if any(choices and all(_manual_tray(str(value)) for value in choices) for choices in sources):
+        return False
+    if any(key.casefold() in {"media-source", "inputslot"} for key in options):
+        return True
+    if not any(_manual_tray(str(value)) for choices in sources for value in choices):
+        return True
+
+    # A mixed manual/standard queue needs a known non-manual default when no
+    # explicit automatic source is available to override the queue default.
+    defaults = [value for choices in ppd_sources for value in choices if value.startswith("*")]
+    defaults.extend(str(value) for value in ipp.get("media-source-default", []))
+    return bool(defaults) and not any(map(_manual_tray, defaults))
+
+
+def automatic_a4_combinations(queue: PrinterQueue) -> list[dict]:
+    """Use only A4 paper and sides explicitly exposed by the local AirPrint queue."""
+    if not queue.uri.startswith(("dnssd://", "ipp://", "ipps://")):
+        return []
+    combinations = []
+    for mode in _A4_SIDES:
+        spec = {**MATCH_DEFAULTS, "orientation": "portrait", "duplex": mode}
+        try:
+            options = a4_driver_options(queue, mode)
+            if _ordinary_automatic_feed(queue, options):
+                combinations.append(_validate_combination(spec, options, queue))
+        except (ValueError, PrintError):
+            continue
+    return combinations
 
 
 def read_verified_profile(
@@ -122,8 +229,14 @@ def _parse_combination(item: dict, queue: PrinterQueue) -> dict:
     if not isinstance(item, dict):
         raise ValueError("Invalid verified combination")
     spec, options, evidence = item.get("spec"), item.get("options"), item.get("evidence")
+    if not isinstance(evidence, str) or not evidence.strip():
+        raise ValueError("Missing measured evidence")
+    return _validate_combination(spec, options, queue)
+
+
+def _validate_combination(spec: dict, options: dict, queue: PrinterQueue) -> dict:
     if not isinstance(spec, dict) or set(spec) != set(MATCH_DEFAULTS):
-        raise ValueError("A verified combination must describe every capability field")
+        raise ValueError("A combination must describe every capability field")
     if type(spec["borderless"]) is not bool or any(
         not isinstance(value, str) or not value
         for key, value in spec.items() if key != "borderless"
@@ -131,8 +244,8 @@ def _parse_combination(item: dict, queue: PrinterQueue) -> dict:
         raise ValueError("Invalid combination spec values")
     if any(spec[key] not in options for key, options in ENUM_FIELDS.items()):
         raise ValueError("Invalid combination enum")
-    if not isinstance(options, dict) or not options or not isinstance(evidence, str) or not evidence.strip():
-        raise ValueError("Missing measured options or evidence")
+    if not isinstance(options, dict) or not options:
+        raise ValueError("Missing CUPS options")
     spec = combine_spec(spec)
     apply_conservative_rules(spec)
     normalized: dict[str, str] = {}

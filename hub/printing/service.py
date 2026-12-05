@@ -13,7 +13,14 @@ from threading import Event
 from uuid import UUID, uuid4, uuid5
 
 from .cups import CUPSAdapter
-from .profile import PHOTO_L, PHOTO_MEDIA, apply_conservative_rules, combine_spec, read_verified_profile
+from .profile import (
+    PHOTO_L,
+    PHOTO_MEDIA,
+    apply_conservative_rules,
+    automatic_a4_combinations,
+    combine_spec,
+    read_verified_profile,
+)
 from .types import DeliveryUnavailable, OutcomeUnknown, PrintError, PrinterAdapter, PrinterQueue
 
 
@@ -168,9 +175,20 @@ class PrintService:
             connection.close()
 
     def _details(self, queue: PrinterQueue) -> dict:
+        airprint = isinstance(self.adapter, CUPSAdapter)
         version, combinations, verified_at = read_verified_profile(
-            self.profile_path, queue, require_airprint=isinstance(self.adapter, CUPSAdapter),
+            self.profile_path, queue, require_airprint=airprint,
         )
+        reported = automatic_a4_combinations(queue) if airprint else []
+        automatic = [
+            item for item in reported
+            if not any(item["spec"] == verified["spec"] for verified in combinations)
+        ]
+        # Verified profile versions already bind the settings to this queue
+        # fingerprint. Retain them for existing previews and queued jobs.
+        if automatic and not combinations:
+            snapshot = json.dumps([queue.fingerprint, automatic], sort_keys=True, separators=(",", ":"))
+            version = hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
         reasons = queue.ipp_attributes.get("printer-state-reasons", [])
         offline = queue.queue_state == "stopped" or any(
             isinstance(reason, str) and reason.startswith(("offline", "unable-to-connect"))
@@ -191,8 +209,9 @@ class PrintService:
             "acceptingJobs": queue.accepting_jobs,
             "capVersion": version,
             "verifiedAt": verified_at,
-            "capabilityState": "verified" if combinations else "discovered",
+            "capabilityState": "verified" if combinations else "automatic" if automatic else "discovered",
             "verifiedCombinations": combinations,
+            "automaticCombinations": automatic,
             "rawOptions": queue.raw_options,
             "printerStateReasons": reasons,
         }
@@ -220,20 +239,20 @@ class PrintService:
 
     def prepare_options(self, printer_id: str, spec: dict, cap_version: str) -> dict[str, str]:
         caps = self.capabilities(printer_id)
-        return self._verified_options(caps, spec, cap_version)
+        return self._print_options(caps, spec, cap_version)
 
     @staticmethod
-    def _verified_options(caps: dict, spec: dict, cap_version: str) -> dict[str, str]:
+    def _print_options(caps: dict, spec: dict, cap_version: str) -> dict[str, str]:
         if caps["capVersion"] != cap_version:
             raise PrintError(409, "CAPABILITY_CHANGED", "队列能力已变化，请重新预览。")
         if cap_version == "unverified":
-            raise PrintError(422, "PRINT_CAPABILITY_UNVERIFIED", "此队列尚未完成真机验证，请导出 PDF。")
+            raise PrintError(422, "PRINT_CAPABILITY_UNVERIFIED", "此队列未提供可用的打印设置，可先导出 PDF。")
         normalized = combine_spec(spec)
         apply_conservative_rules(normalized)
-        for combination in caps["verifiedCombinations"]:
+        for combination in (*caps["verifiedCombinations"], *caps["automaticCombinations"]):
             if combination["spec"] == normalized:
                 return combination["options"]
-        raise PrintError(422, "UNVERIFIED_PRINT_COMBINATION", "该打印组合尚未完成真机验证，请导出 PDF。")
+        raise PrintError(422, "UNVERIFIED_PRINT_COMBINATION", "当前队列没有提供这组打印设置，请重新选择或导出 PDF。")
 
     @staticmethod
     def _check_existing(row: sqlite3.Row | None, payload_hash: str) -> dict | None:
@@ -298,7 +317,7 @@ class PrintService:
             raise PrintError(422, "MEDIA_CONFIRM_REQUIRED", "请确认已装入相纸或手动进纸纸张。")
         if combine_spec(spec)["paper"] == PHOTO_L and (spec.get("copies", 1) != 1 or spec.get("outputSides") != 1):
             raise PrintError(422, "MEDIA_CONFIRM_REQUIRED", "Photo-L 手动进纸需逐张确认。")
-        options = self._verified_options(caps, spec, cap_version)
+        options = self._print_options(caps, spec, cap_version)
         if not caps["acceptingJobs"] or caps["status"] == "offline":
             raise PrintError(503, "PRINTER_OFFLINE", "系统队列当前不接受任务，请在 Mac 上检查打印机。", True)
         return options
@@ -572,7 +591,7 @@ class PrintService:
             return False
         try:
             caps = self.capabilities(row["printer_id"])
-            options = self._verified_options(caps, json.loads(row["spec_json"]), row["cap_version"])
+            options = self._print_options(caps, json.loads(row["spec_json"]), row["cap_version"])
             if options != json.loads(row["options_json"]):
                 raise PrintError(409, "CAPABILITY_CHANGED", "队列能力已变化，请重新预览。")
             if not caps["acceptingJobs"] or caps["status"] == "offline":

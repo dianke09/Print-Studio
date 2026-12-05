@@ -8,7 +8,7 @@ from reportlab.lib.pagesizes import A4 as A4_POINTS
 
 from hub.printing.calibrate import configure_a4
 from hub.printing.cups import CUPSAdapter
-from hub.printing.profile import A4, read_verified_profile
+from hub.printing.profile import A4, MATCH_DEFAULTS, automatic_a4_combinations, read_verified_profile
 from hub.printing.types import OutcomeUnknown, PrinterQueue
 
 
@@ -53,6 +53,51 @@ class FakeCUPS(CUPSAdapter):
 def answers(monkeypatch, *values):
     inputs = iter(values)
     monkeypatch.setattr("builtins.input", lambda prompt: next(inputs))
+
+
+def test_automatic_a4_derives_only_supported_ordinary_ipp_modes():
+    queue = replace(FakeCUPS().queue, raw_options={
+        "Duplex": ["*None", "DuplexNoTumble", "DuplexTumble"],
+    })
+    combinations = automatic_a4_combinations(queue)
+    assert combinations == [
+        {
+            "spec": {**MATCH_DEFAULTS, "orientation": "portrait", "duplex": mode},
+            "options": {"media": A4, "sides": sides, "media-type": "stationery", "print-scaling": "none"},
+        }
+        for mode, sides in (("simplex", "one-sided"), ("long", "two-sided-long-edge"))
+    ]
+
+
+@pytest.mark.parametrize("overrides", [
+    {"uri": "usb://Brother/DCP-T735DW"},
+    {"ipp_attributes": {"sides-supported": ["one-sided"]}},
+    {"ipp_attributes": {"media-supported": [A4]}},
+    {"ipp_attributes": {"media-supported": [A4], "sides-supported": ["one-sided"],
+                        "media-type-supported": ["photographic-glossy"]}},
+    {"ipp_attributes": {"media-supported": [A4], "sides-supported": ["one-sided"],
+                        "print-scaling-supported": ["fit"]}},
+    {"ipp_attributes": {"media-supported": ["na_letter_8.5x11in"]},
+     "raw_options": {"PageSize": ["A4"], "Duplex": ["None"]}},
+    {"raw_options": {"MediaType": ["*Glossy", "Photo"]}},
+    {"raw_options": {"InputSlot": ["*ManualFeed"]}},
+    {"raw_options": {"InputSlot": ["*Manual", "Tray1"]}},
+    {"ipp_attributes": {"media-supported": [A4], "sides-supported": ["one-sided"],
+                        "media-source-supported": ["manual"]},
+     "raw_options": {"InputSlot": ["Auto"]}},
+])
+def test_automatic_a4_rejects_unsupported_queue_options(overrides):
+    assert automatic_a4_combinations(replace(FakeCUPS().queue, **overrides)) == []
+
+
+def test_automatic_a4_uses_proven_standard_default_tray_or_selects_auto():
+    queue = FakeCUPS().queue
+    for input_slots in (["*Tray1"], ["*Tray1", "ManualFeed"]):
+        standard = replace(queue, raw_options={"InputSlot": input_slots})
+        assert automatic_a4_combinations(standard)
+
+    automatic = replace(queue, raw_options={"InputSlot": ["*ManualFeed", "Auto"]})
+    assert {item["options"]["InputSlot"] for item in automatic_a4_combinations(automatic)} == {"Auto"}
 
 
 def test_adds_only_physically_confirmed_a4_modes(tmp_path, monkeypatch, capsys):
@@ -160,6 +205,10 @@ def test_advertised_ppd_paper_and_edge_can_be_tested_with_legacy_scaling(tmp_pat
     assert adapter.submits[0][2] == {"PageSize": "A4", "Duplex": "DuplexTumble", "scaling": "100", "MediaType": "Plain"}
     assert "100 mm 参考线" in capsys.readouterr().out
     assert read_verified_profile(profile, adapter.queue, require_airprint=True)[0] != "unverified"
+    automatic = automatic_a4_combinations(adapter.queue)
+    assert [item["spec"]["duplex"] for item in automatic] == ["simplex", "short"]
+    assert all(item["spec"]["scale"] == "fit" for item in automatic)
+    assert automatic[-1]["options"] == adapter.submits[0][2]
 
 
 def test_never_prints_with_explicitly_incompatible_scaling_or_duplex(tmp_path, monkeypatch):

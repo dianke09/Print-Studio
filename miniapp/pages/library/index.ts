@@ -1,5 +1,5 @@
 import { Companion, confirm, getCompanion } from '../../services/connection'
-import { Capability, PrintJob, PrintSpec, Printer, VerifiedSpec } from '../../services/contracts'
+import { PrintCombination, PrintJob, PrintSpec, Printer, VerifiedSpec } from '../../services/contracts'
 import { BatchImport, batchImportEvent, BatchPreview, BatchSelectionItem, HistoryItem, LibraryItem, LibraryPage, LibraryView, pagePath, ReprintPreview } from '../../services/library'
 import { HubError, LocalTransport, messageFrom } from '../../services/transport'
 
@@ -16,7 +16,7 @@ interface PrintIntent {
   key: string
 }
 
-type BatchPrinter = Printer & Pick<Capability, 'verifiedCombinations'>
+type BatchPrinter = Printer & { printCombinations: PrintCombination[] }
 
 interface LibrarySession {
   device: Companion
@@ -581,12 +581,12 @@ Page({
 
   async refreshBatchPrinters() {
     await this.changeFile('读取可用打印机', async (current) => {
-      const { printers } = await current.transport.request<{ printers: BatchPrinter[] }>('/printers', undefined, headers(current))
+      const { printers } = await current.transport.request<{ printers: Printer[] }>('/printers', undefined, headers(current))
       if (session !== current) return
       const batchPrinters = printers.map((printer) => ({
-        ...printer, verifiedCombinations: (printer.verifiedCombinations ?? []).filter(({ spec }) =>
+        ...printer, printCombinations: [...(printer.verifiedCombinations ?? []), ...(printer.automaticCombinations ?? [])].filter(({ spec }) =>
           !['photo-l', 'oe_photo-l_3.5x5in'].includes(spec.paper.toLowerCase())),
-      })).filter(({ verifiedCombinations }) => verifiedCombinations.length > 0)
+      })).filter(({ capVersion, printCombinations }) => !!capVersion && capVersion !== 'unverified' && printCombinations.length > 0)
       this.setData({ batchPrinters, batchPrinterLabels: ['PDF 导出', ...batchPrinters.map(({ displayName }) => displayName)] })
       this.setBatchPrinter(0)
     })
@@ -597,7 +597,7 @@ Page({
   setBatchPrinter(index: number) {
     this.setData({
       batchPrinterIndex: index, batchCombinationIndex: 0,
-      batchCombinationLabels: this.data.batchPrinters[index - 1]?.verifiedCombinations.map(({ spec }) => combinationLabel(spec)) ?? [],
+      batchCombinationLabels: this.data.batchPrinters[index - 1]?.printCombinations.map(({ spec }) => combinationLabel(spec)) ?? [],
       batchPreviews: [], batchCanSubmit: false,
     })
   },
@@ -652,10 +652,10 @@ Page({
     const { batchSelection, batchPrinters, batchPrinterIndex, batchCombinationIndex } = this.data
     if (batchSelection.length < 2 || session?.pendingPrint) return
     const printer = batchPrinters[batchPrinterIndex - 1]
-    const verified = printer?.verifiedCombinations[batchCombinationIndex]?.spec
-    if (printer && !verified) return
+    const combination = printer?.printCombinations[batchCombinationIndex]?.spec
+    if (printer && !combination) return
     const spec: PrintSpec = {
-      ...(verified ?? exportSpec), ...(printer ? { printerId: printer.id } : {}),
+      ...(combination ?? exportSpec), ...(printer ? { printerId: printer.id } : {}),
       copies: 1, collate: true, pageRange: 'all', pageOrder: 'asc', nUp: 1, marginMm: [5, 5, 5, 5],
     }
     await this.changeFile('生成批量预览', async (current) => {

@@ -24,6 +24,7 @@
   font-size: 28rpx;
   font-weight: 650;
   line-height: 1.35;
+  white-space: nowrap;
 }
 
 .stage-active {
@@ -40,7 +41,7 @@
   display: flex;
   flex-direction: column;
   gap: 6rpx;
-  margin-top: 16rpx;
+  margin-bottom: 18rpx;
   padding: 16rpx 20rpx;
   border-radius: 14rpx;
   background: #f3f7f3;
@@ -104,6 +105,7 @@
   padding: 12rpx 20rpx;
   font-weight: 650;
   text-align: center;
+  white-space: nowrap;
 }
 
 .button.grow {
@@ -328,6 +330,15 @@
   text-align: right;
 }
 
+.file-meta .file-name,
+.print-source .file-name,
+.import-file .file-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .file-name,
 .queue-name {
   min-width: 0;
@@ -355,6 +366,10 @@
   font-size: 26rpx;
 }
 
+.field > .field-label {
+  display: block;
+}
+
 .input {
   box-sizing: border-box;
   display: flex;
@@ -373,7 +388,15 @@
 .picker {
   position: relative;
   padding-right: 48rpx;
-  overflow-wrap: anywhere;
+}
+
+.picker-value,
+.combination-value {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .picker::after {
@@ -394,18 +417,43 @@
 
 .sides-options {
   display: flex;
-  flex-wrap: wrap;
   gap: 8rpx;
 }
 
 .sides-options .side-option {
-  flex: 1 1 160rpx;
-  width: auto;
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
   margin: 0;
   padding-right: 8rpx;
   padding-left: 8rpx;
   font-size: 26rpx;
+}
+
+.sides-note {
+  display: block;
+  margin-top: 8rpx;
+}
+
+.combination-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-bottom: 18rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 12rpx;
+  color: #536960;
+  background: #f3f7f3;
+  font-size: 24rpx;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.combination-value {
+  color: #153830;
+  font-weight: 650;
+  text-align: right;
 }
 
 .side-selected {
@@ -422,17 +470,18 @@
   background: #f3f7f3;
 }
 
-.print-setup-command {
+.print-capability .field-label,
+.print-capability .helper {
   display: block;
-  margin-top: 10rpx;
-  padding: 12rpx;
-  border-radius: 10rpx;
-  color: #174d3d;
-  background: #e8f1e9;
-  font-family: ui-monospace, Menlo, monospace;
-  font-size: 24rpx;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
+}
+
+.preview-heading,
+.preview-summary {
+  display: block;
+}
+
+.preview-summary {
+  margin-top: 6rpx;
 }
 
 .preview {
@@ -472,24 +521,46 @@
 
 .queue-refresh {
   flex: 0 0 auto;
-  width: auto;
-  padding-right: 16rpx;
-  padding-left: 16rpx;
+  width: 184rpx;
+  padding-right: 12rpx;
+  padding-left: 12rpx;
   font-size: 25rpx;
 }
 
 .queue-identity {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
   min-width: 0;
 }
 
-.queue-id {
-  margin-top: 4rpx;
+.queue-identity .queue-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-default {
+  flex: 0 0 auto;
+  padding: 4rpx 9rpx;
+  border-radius: 8rpx;
+  color: #20563f;
+  background: #e9f2eb;
+  font-size: 21rpx;
+  white-space: nowrap;
 }
 
 .queue-state {
   flex: 0 0 auto;
-  max-width: 45%;
+  color: #536960;
+  font-size: 23rpx;
   text-align: right;
+  white-space: nowrap;
+}
+
+.queue-message {
+  display: block;
 }
 
 .stats {
@@ -505,6 +576,7 @@
   color: #536960;
   background: #f3f7f3;
   font-size: 23rpx;
+  white-space: nowrap;
 }
 
 .stat-number {
@@ -562,6 +634,10 @@
   line-height: 1.4;
   text-align: left;
   white-space: normal;
+}
+
+.import-file .helper {
+  display: block;
 }
 
 .import-remove {

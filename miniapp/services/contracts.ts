@@ -32,6 +32,9 @@ export interface Printer {
   queueStatus?: string
   acceptingJobs?: boolean | null
   default?: boolean
+  capabilityState?: 'verified' | 'automatic' | 'discovered'
+  verifiedCombinations?: PrintCombination[]
+  automaticCombinations?: PrintCombination[]
 }
 
 export interface PrinterInventory {
@@ -45,7 +48,13 @@ export interface PrinterInventory {
 export interface Capability {
   id: string
   capVersion: string
-  verifiedCombinations: { spec: VerifiedSpec; options: Record<string, string> }[]
+  verifiedCombinations: PrintCombination[]
+  automaticCombinations?: PrintCombination[]
+}
+
+export interface PrintCombination {
+  spec: VerifiedSpec
+  options: Record<string, string>
 }
 
 export interface VerifiedSpec {

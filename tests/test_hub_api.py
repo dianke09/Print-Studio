@@ -12,8 +12,8 @@ import pikepdf
 import pytest
 
 from hub.main import create_admin, create_public
-from hub.printing import MockPrinterAdapter, mock_capability_profile
-from hub.printing.profile import PHOTO_L
+from hub.printing import CUPSAdapter, MockPrinterAdapter, mock_capability_profile
+from hub.printing.profile import A4, PHOTO_L
 from hub.printing.types import SpoolObservation
 from hub.runtime import Runtime
 from hub.settings import Settings
@@ -153,6 +153,86 @@ def test_verified_print_dispatch_idempotency_survives_preview_expiry(tmp_path):
         _, _, pdf, options = adapter.submissions[0]
         assert hashlib.sha256(pdf).hexdigest() == preview["readySha256"]
         assert options["print-scaling"] == "none"
+
+
+def test_airprint_a4_automatic_duplex_dispatch_revalidates_capabilities(tmp_path, monkeypatch):
+    spool = MockPrinterAdapter("Brother_DCP_T735DW")
+    attributes = {
+        "printer-make-and-model": ["Brother DCP-T735DW series"],
+        "media-supported": [A4],
+        "media-type-supported": ["stationery"],
+        "sides-supported": ["one-sided", "two-sided-long-edge", "two-sided-short-edge"],
+        "print-scaling-supported": ["none"],
+        "document-format-supported": ["application/pdf"],
+        "job-creation-attributes-supported": ["media", "media-type", "sides", "print-scaling"],
+    }
+    spool.queue = replace(
+        spool.queue, uri="dnssd://Brother%20DCP-T735DW._ipp._tcp.local./", system_version="15.4",
+        ipp_attributes=attributes,
+    )
+    adapter = CUPSAdapter()
+    monkeypatch.setattr(adapter, "discover_status", lambda: ([spool.queue], "ready"))
+    for operation in ("submit", "query", "find_attempt", "cancel"):
+        monkeypatch.setattr(adapter, operation, getattr(spool, operation))
+    runtime = Runtime(Settings(data_dir=tmp_path / "data"), print_adapter=adapter)
+
+    with (
+        TestClient(create_public(runtime), client=("127.0.0.1", 50000)) as public,
+        TestClient(create_admin(runtime), client=("127.0.0.1", 50001)) as admin,
+    ):
+        admin_auth = bearer(runtime.store.admin_token_path.read_text().strip())
+        owner = bearer(pair_device(public, admin, admin_auth)["token"])
+        assert not (runtime.store.directory / "capability-profile.json").exists()
+        inventory = public.get(PREFIX + "/printers", headers=owner)
+        assert inventory.status_code == 200, inventory.json()
+        printer, = inventory.json()["data"]["printers"]
+        caps_response = public.get(PREFIX + f"/printers/{printer['id']}/capabilities", headers=owner)
+        assert caps_response.status_code == 200, caps_response.json()
+        caps = caps_response.json()["data"]
+        assert printer["capVersion"] == caps["capVersion"] != "unverified"
+        assert printer["capabilityState"] == caps["capabilityState"] == "automatic"
+        assert printer["verifiedCombinations"] == caps["verifiedCombinations"] == []
+        assert printer["automaticCombinations"] == caps["automaticCombinations"]
+        choices = {item["spec"]["duplex"]: item["spec"] for item in caps["automaticCombinations"]}
+        assert choices.keys() == {"simplex", "long", "short"}
+
+        source = (FIXTURES / "p0-print-a4.pdf").read_bytes()
+        upload = public.post(PREFIX + "/assets", headers=owner, files={"file": ("fixture.pdf", source)})
+        assert upload.status_code == 201, upload.json()
+        previews = {}
+        for mode in ("long", "short"):
+            response = public.post(PREFIX + "/print-previews", headers=owner, json={
+                "assetId": upload.json()["data"]["assetId"], "capVersion": caps["capVersion"],
+                "spec": {**choices[mode], "printerId": printer["id"], "pageRange": "1-5"},
+            })
+            assert response.status_code == 201, response.json()
+            previews[mode] = response.json()["data"]
+            assert (previews[mode]["outputSides"], previews[mode]["totalSheets"]) == (5, 3)
+
+        key = {**owner, "Idempotency-Key": str(uuid4())}
+        accepted = public.post(PREFIX + "/print-jobs", headers=key, json={"previewId": previews["long"]["previewId"]})
+        assert accepted.status_code == 202, accepted.json()
+        job_id = accepted.json()["data"]["jobId"]
+        for _ in range(60):
+            job = public.get(PREFIX + f"/print-jobs/{job_id}", headers=owner).json()["data"]
+            if job["state"] == "Submitted":
+                break
+            time.sleep(0.05)
+        assert job["state"] == "Submitted", job
+        (_, _, submitted, options), = spool.submissions
+        assert options["media"] == A4 and options["print-scaling"] == "none"
+        assert options["sides"] == "two-sided-long-edge"
+        assert hashlib.sha256(submitted).hexdigest() == previews["long"]["readySha256"]
+
+        spool.queue = replace(spool.queue, ipp_attributes={
+            **attributes, "sides-supported": ["one-sided", "two-sided-long-edge"],
+        })
+        stale = public.post(
+            PREFIX + "/print-jobs", headers={**owner, "Idempotency-Key": str(uuid4())},
+            json={"previewId": previews["short"]["previewId"]},
+        )
+        assert stale.status_code == 409 and stale.json()["error"]["code"] == "CAPABILITY_CHANGED"
+        assert len(spool.submissions) == 1
 
 
 def test_sensitive_transport_magic_and_expiry(apps):

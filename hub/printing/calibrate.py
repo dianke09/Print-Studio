@@ -18,72 +18,16 @@ from reportlab.pdfgen import canvas
 
 from .cups import CUPSAdapter
 from .probe import _find_queue
-from .profile import A4, MATCH_DEFAULTS, _parse_combination, combine_spec, read_verified_profile
+from .profile import MATCH_DEFAULTS, _parse_combination, a4_driver_options, combine_spec, read_verified_profile
 from .types import DeliveryUnavailable, OutcomeUnknown, PrintError, PrinterQueue
 
 
 MODES = {
-    "simplex": ("单面", "one-sided", "None", "两张纸各有一页，正面分别为 1、2，背面为空白"),
-    "long": ("长边双面", "two-sided-long-edge", "DuplexNoTumble", "同一张纸正面为 1，沿长边像翻书一样翻到 2，两页 TOP 均朝上"),
-    "short": ("短边双面", "two-sided-short-edge", "DuplexTumble", "同一张纸正面为 1，沿短边像翻台历一样翻到 2，两页 TOP 均朝上"),
+    "simplex": ("单面", "两张纸各有一页，正面分别为 1、2，背面为空白"),
+    "long": ("长边双面", "同一张纸正面为 1，沿长边像翻书一样翻到 2，两页 TOP 均朝上"),
+    "short": ("短边双面", "同一张纸正面为 1，沿短边像翻台历一样翻到 2，两页 TOP 均朝上"),
 }
 MAX_PROFILE_BYTES = 1024 * 1024
-
-
-def _option(queue: PrinterQueue, name: str, *allowed: str) -> tuple[str, str] | None:
-    for key, choices in queue.raw_options.items():
-        if key.casefold() == name.casefold():
-            values = {choice.lstrip("*") for choice in choices}
-            return next(((key, value) for value in allowed if value in values), None)
-    values = {str(value) for value in queue.ipp_attributes.get(f"{name.casefold()}-supported", [])}
-    return next(((name, value) for value in allowed if value in values), None)
-
-
-def _options(queue: PrinterQueue, mode: str) -> dict[str, str]:
-    _, ipp_sides, ppd_duplex, _ = MODES[mode]
-    advertised_paper = queue.ipp_attributes.get("media-supported", [])
-    if advertised_paper and A4 not in advertised_paper:
-        raise ValueError("系统队列未报告支持普通 A4 纸。")
-    paper = _option(queue, "media", A4, "A4") or _option(queue, "PageSize", "A4")
-    if paper is None:
-        raise ValueError("无法从当前队列确认普通 A4 纸的选项。")
-
-    advertised_sides = queue.ipp_attributes.get("sides-supported", [])
-    if advertised_sides and ipp_sides not in advertised_sides:
-        raise ValueError("系统队列未报告支持这种出纸方式。")
-    sides = _option(queue, "sides", ipp_sides) or _option(queue, "Duplex", ppd_duplex)
-    if sides is None:
-        raise ValueError("无法从当前队列确认这种出纸方式的选项。")
-
-    scaling = _option(queue, "print-scaling", "none") or _option(queue, "scaling", "100")
-    if scaling is None:
-        explicit_scaling = any(
-            queue.ipp_attributes.get(f"{name}-supported")
-            or any(key.casefold() == name for key in queue.raw_options)
-            for name in ("print-scaling", "scaling")
-        )
-        if explicit_scaling:
-            raise ValueError("系统队列报告的缩放选项无法关闭二次缩放。")
-        # Some local CUPS queues omit scaling capabilities but accept this legacy option.
-        # The operator must then confirm the physical length of the test line.
-        scaling = ("scaling", "100")
-
-    options = dict((paper, sides, scaling))
-    plain = _option(queue, "media-type", "stationery", "plain") or _option(queue, "MediaType", "Plain", "PlainPaper")
-    if plain is not None:
-        options[plain[0]] = plain[1]
-    elif queue.ipp_attributes.get("media-type-supported"):
-        raise ValueError("系统队列未报告普通纸介质选项。")
-    tray = _option(queue, "media-source", "auto") or _option(queue, "InputSlot", "Auto", "AutoSelect", "Automatic")
-    if tray is not None:
-        options[tray[0]] = tray[1]
-    for fit_option in ("fit-to-page", "fitplot"):
-        if any(key.casefold() == fit_option for key in queue.raw_options):
-            disabled = _option(queue, fit_option, "false", "off", "0")
-            if disabled is None:
-                raise ValueError("系统队列的自动缩放选项无法关闭。")
-            options[disabled[0]] = disabled[1]
-    return options
 
 
 def _sample(path: Path) -> None:
@@ -219,10 +163,10 @@ def _configure_locked(adapter: CUPSAdapter, queue: PrinterQueue, profile_path: P
     with TemporaryDirectory(prefix="lightprint-a4-") as directory:
         sample = Path(directory) / "a4-test.pdf"
         for target in MODES if mode == "all" else (mode,):
-            label, _, _, expectation = MODES[target]
+            label, expectation = MODES[target]
             spec = {**MATCH_DEFAULTS, "duplex": target, "orientation": "portrait"}
             try:
-                options = _options(queue, target)
+                options = a4_driver_options(queue, target)
                 _parse_combination({"spec": spec, "options": options, "evidence": "pending"}, queue)
             except (ValueError, PrintError) as exc:
                 if mode == "all":

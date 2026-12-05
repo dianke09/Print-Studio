@@ -144,7 +144,7 @@ def read_printer(queue: str, *, timeout: float = 3) -> Decoded:
     wanted = [
         "printer-state", "printer-state-reasons", "printer-is-accepting-jobs",
         "printer-info", "printer-make-and-model", "printer-firmware-name", "printer-firmware-string-version",
-        "media-supported", "media-type-supported", "media-source-supported",
+        "media-supported", "media-type-supported", "media-source-supported", "media-source-default",
         "sides-supported", "print-color-mode-supported", "print-quality-supported",
         "copies-supported", "print-scaling-supported", "printer-resolution-supported",
         "document-format-supported", "job-creation-attributes-supported",
