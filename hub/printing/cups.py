@@ -92,6 +92,10 @@ class CUPSAdapter:
         for setting in ("CUPS_SERVER", "IPP_PORT", "CUPS_ENCRYPTION", "LPDEST", "PRINTER"):
             environment.pop(setting, None)
         environment["LC_ALL"] = "C"
+        # Apple's CUPS can use the system language even with LC_ALL set.
+        # With SOFTWARE present it takes the language from LANG.
+        environment["SOFTWARE"] = "PrintStudio"
+        environment["LANG"] = "en_US.UTF-8"
         return subprocess.run(
             [executable, "-h", "/var/run/cupsd", *args],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False,
@@ -240,17 +244,22 @@ class CUPSAdapter:
         try:
             result = self._run("lp", args, timeout=20)
         except subprocess.TimeoutExpired as error:
-            raise OutcomeUnknown("CUPS did not confirm submission in time") from error
+            raise OutcomeUnknown("Mac 打印服务在 20 秒内没有返回确认。") from error
         except OSError as error:
             raise DeliveryUnavailable("Could not start system lp") from error
-        match = re.search(r"^request id is (\S+)\s+\(", result.stdout, re.MULTILINE)
-        if result.returncode or not match:
-            raise OutcomeUnknown("CUPS did not return a confirmed job ID")
-        spool_id = match.group(1)
+        if result.returncode:
+            detail = " ".join(result.stderr.split())[:300]
+            raise OutcomeUnknown(f"Mac 打印服务命令退出状态 {result.returncode}。{detail}")
+        # The acknowledgement is localized, but the queue name and job number
+        # have the same form in every locale. Require exactly one matching ID.
+        ids = re.findall(rf"(?<![\w.-]){re.escape(queue)}-\d+(?![\w.-])", result.stdout, re.ASCII)
+        if len(ids) != 1:
+            raise OutcomeUnknown("Mac 打印服务没有返回唯一的队列任务编号。")
+        spool_id = ids[0]
         try:
             spool_job_number(queue, spool_id)
         except ValueError as error:
-            raise OutcomeUnknown("CUPS returned an unexpected job ID") from error
+            raise OutcomeUnknown("Mac 打印服务返回的队列任务编号无效。") from error
         return spool_id
 
     def find_attempt(self, queue: str, title: str, started_at: float) -> str | None:

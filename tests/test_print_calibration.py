@@ -25,6 +25,8 @@ class FakeCUPS(CUPSAdapter):
             },
         )
         self.submits = []
+        self.attempt_lookups = []
+        self.matched_spool_id = None
         self.lost_response = False
         self.change_during_test = False
 
@@ -42,6 +44,10 @@ class FakeCUPS(CUPSAdapter):
         if self.change_during_test:
             self.queue = replace(self.queue, system_version="15.5")
         return f"{queue}-{len(self.submits)}"
+
+    def find_attempt(self, queue: str, title: str, started_at: float) -> str | None:
+        self.attempt_lookups.append((queue, title, started_at))
+        return self.matched_spool_id
 
 
 def answers(monkeypatch, *values):
@@ -97,9 +103,37 @@ def test_unknown_submission_stops_without_second_test_or_profile(tmp_path, monke
     adapter.lost_response = True
     profile = tmp_path / "capability-profile.json"
     answers(monkeypatch, "PRINT")
-    with pytest.raises(ValueError, match="未收到任务 .*确认"):
+    with pytest.raises(ValueError, match="未收到任务 .*确认") as error:
         configure_a4(adapter, adapter.queue.name, profile, "all")
     assert len(adapter.submits) == 1 and not profile.exists()
+    assert "No local spool id" in str(error.value)
+    queue, title, _ = adapter.submits[0]
+    (lookup_queue, lookup_title, started_at), = adapter.attempt_lookups
+    assert (lookup_queue, lookup_title) == (queue, title)
+    assert started_at > 0
+
+
+@pytest.mark.parametrize("confirmation", ["PASS", ""])
+def test_unknown_submission_with_matching_attempt_still_requires_physical_pass(
+    tmp_path, monkeypatch, confirmation,
+):
+    adapter = FakeCUPS()
+    adapter.lost_response = True
+    adapter.matched_spool_id = f"{adapter.queue.name}-27"
+    profile = tmp_path / "capability-profile.json"
+    answers(monkeypatch, "PRINT", confirmation)
+
+    configure_a4(adapter, adapter.queue.name, profile, "simplex")
+
+    (queue, title, _), = adapter.submits
+    (lookup_queue, lookup_title, started_at), = adapter.attempt_lookups
+    assert (lookup_queue, lookup_title) == (queue, title)
+    assert started_at > 0
+    assert profile.exists() == (confirmation == "PASS")
+    if confirmation == "PASS":
+        (combination,) = json.loads(profile.read_text())["verifiedCombinations"]
+        assert combination["spec"]["duplex"] == "simplex"
+        assert adapter.matched_spool_id in combination["evidence"]
 
 
 def test_changed_printer_fingerprint_cannot_be_registered(tmp_path, monkeypatch):

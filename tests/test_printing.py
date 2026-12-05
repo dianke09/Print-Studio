@@ -195,13 +195,17 @@ def test_spooled_paper_issue_keeps_original_job_and_queue_serial(printing):
     assert len(adapter.submissions) == 1
 
 
-def test_cups_submission_passes_only_frozen_device_options(monkeypatch, tmp_path):
+@pytest.mark.parametrize("acknowledgement", [
+    "request id is AirPrint-11 (1 file(s))\n",
+    "请求 ID 为 AirPrint-11（1 个文件）\n",
+])
+def test_cups_submission_passes_only_frozen_device_options(monkeypatch, tmp_path, acknowledgement):
     adapter = CUPSAdapter()
     observed = []
 
     def run(command, arguments, *, timeout):
         observed.append((command, arguments))
-        return subprocess.CompletedProcess([], 0, "request id is AirPrint-11 (1 file(s))\n", "")
+        return subprocess.CompletedProcess([], 0, acknowledgement, "")
 
     monkeypatch.setattr(adapter, "_run", run)
     source = tmp_path / "syntax test.pdf"
@@ -216,6 +220,19 @@ def test_cups_submission_passes_only_frozen_device_options(monkeypatch, tmp_path
     with pytest.raises(ValueError):
         adapter.submit("AirPrint", title, source, {"page-ranges": "1-3"})
     assert len(observed) == 1
+
+
+@pytest.mark.parametrize(("returncode", "stdout", "stderr", "message"), [
+    (1, "request id is AirPrint-11 (1 file(s))", "lp: printer paused", "printer paused"),
+    (0, "请求 ID 为 OtherAirPrint-11（1 个文件）", "", "唯一的队列任务编号"),
+    (0, "AirPrint-11 AirPrint-12", "", "唯一的队列任务编号"),
+])
+def test_cups_submission_needs_one_valid_queue_id(monkeypatch, tmp_path, returncode, stdout, stderr, message):
+    adapter = CUPSAdapter()
+    result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+    monkeypatch.setattr(adapter, "_run", lambda *args, **kwargs: result)
+    with pytest.raises(cups.OutcomeUnknown, match=message):
+        adapter.submit("AirPrint", f"PrintStudio-{uuid4().hex}", tmp_path / "sample.pdf", {})
 
 
 def test_cups_status_does_not_trust_reused_job_id(monkeypatch):

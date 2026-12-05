@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -245,12 +246,17 @@ def _configure_locked(adapter: CUPSAdapter, queue: PrinterQueue, profile_path: P
                 _sample(sample)
             title = f"PrintStudio-{uuid4().hex}"
             print(f"正在提交测试页，Mac 队列任务名 {title}。", flush=True)
+            started_at = time.time()
             try:
                 spool_id = adapter.submit(queue.name, title, sample, options)
             except OutcomeUnknown as exc:
-                raise ValueError(
-                    f"未收到任务 {title} 的确认。请先查看 Mac 队列和纸张，确认没有重复出纸再重新操作。",
-                ) from exc
+                print("回执不完整，正在 Mac 队列中查询这次样张任务。", flush=True)
+                spool_id = adapter.find_attempt(queue.name, title, started_at)
+                if spool_id is None:
+                    raise ValueError(
+                        f"未收到任务 {title} 的确认。请先核对 Mac 队列和已出的样张，再决定是否重新测试。\n"
+                        f"打印服务返回：{exc}",
+                    ) from exc
             except DeliveryUnavailable as exc:
                 raise ValueError("Mac 系统队列当前无法提交。请在系统设置中检查打印机。") from exc
             print(f"Mac 队列已接受 {spool_id}。请等待出纸，然后核对{expectation}，且内容没有被裁切。")
