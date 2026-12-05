@@ -1,4 +1,4 @@
-import { Companion } from './connection'
+import type { Companion } from './connection'
 import { Asset } from './contracts'
 import { fileAccessFailure } from './file-access'
 

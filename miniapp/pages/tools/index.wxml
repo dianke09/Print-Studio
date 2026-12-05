@@ -2,12 +2,12 @@
 <view class="tools-workspace {{taskLabel || status || busy ? 'workspace-with-activity' : ''}}">
   <template is="filePrivacyPrompt" data="{{visible: privacyPromptVisible, message: privacyPromptMessage}}" />
   <view class="tools-header">
-    <text class="title">扫描与 PDF</text>
-    <text class="caption">把纸质文件扫描成 PDF，或合并、拆分和转换已有文件。</text>
+    <text class="title">{{pageTitle}}</text>
+    <text class="caption">{{pageCaption}}</text>
   </view>
 
   <block wx:if="{{connected}}">
-    <view class="mode-switch">
+    <view wx:if="{{!dedicatedMode}}" class="mode-switch">
       <button class="button mode-option {{mode === 'scan' ? 'mode-active' : ''}}" data-mode="scan" bindtap="chooseMode" disabled="{{busy}}">拍照扫描</button>
       <button class="button mode-option {{mode === 'pdf' ? 'mode-active' : ''}}" data-mode="pdf" bindtap="chooseMode" disabled="{{busy}}">PDF 工具</button>
     </view>

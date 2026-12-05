@@ -5,6 +5,8 @@
 
   <text wx:if="{{status}}" class="notice" aria-live="polite">{{status}}</text>
 
+  <button wx:if="{{!connected}}" class="button primary full workspace-action" bindtap="goConnect">连接 Mac</button>
+
   <view wx:if="{{pendingPrint}}" class="panel pending-panel">
     <text class="title">{{pendingBatch ? '批量提交结果待确认' : '重打提交结果待确认'}}</text>
     <text class="muted">使用原确认编号重试，避免重复打印。</text>

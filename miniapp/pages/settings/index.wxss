@@ -203,6 +203,11 @@
   background: #EEF5EF;
 }
 
+.primary {
+  background: #1E654C;
+  color: #FFF;
+}
+
 .heading-button,
 .row-button {
   flex: 0 0 auto;

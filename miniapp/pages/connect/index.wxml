@@ -1,0 +1,72 @@
+<import src="../../templates/privacy-prompt.wxml" />
+<view class="connect-page">
+  <template is="filePrivacyPrompt" data="{{visible: privacyPromptVisible, message: privacyPromptMessage}}" />
+  <view class="connect-card">
+    <view class="connect-status-row">
+      <view class="connect-icon" aria-hidden="true">
+        <view class="connect-monitor"></view>
+      </view>
+      <view class="connect-status-copy">
+        <text class="connect-title">{{waiting ? '等待 Mac 批准' : pairing ? '正在请求配对' : status === 'online' ? '已连接 Mac' : status === 'checking' ? '正在检查连接' : paired ? '暂时无法连接' : '连接轻印 Hub'}}</text>
+        <text wx:if="{{connectedAddress}}" class="connect-caption connect-address">{{connectedAddress}}</text>
+        <text wx:else class="connect-caption">让手机和 Mac 连接同一个家庭 Wi-Fi。</text>
+      </view>
+      <view class="connect-dot {{status === 'online' && !pairing ? 'connect-dot-ready' : ''}}" aria-hidden="true"></view>
+    </view>
+    <text wx:if="{{paired}}" class="connect-caption connect-transport">{{isHttp ? '可信局域网 HTTP · 明文传输' : 'HTTPS · TLS'}}{{hubVersion ? ' · Hub ' + hubVersion : ''}}</text>
+    <text wx:if="{{message}}" class="connect-notice {{pairing ? 'connect-notice-progress' : ''}}" aria-live="polite">{{message}}</text>
+    <text wx:if="{{errorCode}}" class="connect-code">{{errorCode}}</text>
+
+    <button wx:if="{{pairing}}" class="connect-button connect-secondary" bindtap="cancelPair">取消配对</button>
+    <block wx:else>
+      <button wx:if="{{status === 'online' && !showManual}}" class="connect-button connect-primary" bindtap="done">完成</button>
+      <button wx:elif="{{!paired}}" class="connect-button {{showManual ? 'connect-secondary' : 'connect-primary'}}"
+        loading="{{scanning}}" disabled="{{scanning || disconnecting}}" bindtap="scanPair">扫描 Mac 配对二维码</button>
+      <view class="connect-actions">
+        <button wx:if="{{paired}}" class="connect-button connect-secondary" bindtap="refreshConnection"
+          disabled="{{status === 'checking' || scanning || disconnecting}}">刷新连接</button>
+        <button class="connect-button connect-secondary" bindtap="toggleManual" disabled="{{scanning || disconnecting}}">{{showManual ? '收起' : paired ? '重新配对' : '手动配对'}}</button>
+      </view>
+    </block>
+  </view>
+
+  <view wx:if="{{showManual && !pairing}}" class="connect-card connect-form">
+    <text class="connect-caption">在 Mac 的轻印 Hub 中查找地址和 8 位配对码。省略前缀时使用 HTTPS。</text>
+    <label class="connect-field">
+      <text class="connect-field-label">Hub 地址</text>
+      <input class="connect-input" aria-label="Hub 地址" value="{{address}}" placeholder="192.168.1.23:8765"
+        maxlength="255" bindinput="editAddress" />
+    </label>
+    <label class="connect-field">
+      <text class="connect-field-label">8 位配对码</text>
+      <input class="connect-input connect-pin" aria-label="8 位配对码" type="number" value="{{code}}"
+        placeholder="输入 Mac 显示的配对码" maxlength="8" bindinput="editCode" bindconfirm="manualPair" />
+    </label>
+    <view class="connect-actions">
+      <button class="connect-button connect-primary" bindtap="manualPair" disabled="{{scanning || disconnecting || status === 'checking'}}">请求配对</button>
+      <button wx:if="{{paired}}" class="connect-button connect-secondary" bindtap="scanPair"
+        loading="{{scanning}}" disabled="{{scanning || disconnecting || status === 'checking'}}">扫码配对</button>
+    </view>
+  </view>
+
+  <view class="connect-card connect-diagnostic-card">
+    <button class="connect-disclosure" bindtap="toggleDiagnostics" aria-expanded="{{showDiagnostics}}">
+      <text>连接诊断</text><view class="connect-chevron {{showDiagnostics ? 'connect-chevron-expanded' : ''}}" aria-hidden="true"></view>
+    </button>
+    <view wx:if="{{showDiagnostics}}" class="connect-diagnostics">
+      <text class="connect-caption">{{buildLabel}}</text>
+      <text wx:if="{{deviceInfo}}" class="connect-caption">{{deviceInfo}}</text>
+      <text wx:if="{{network}}" class="connect-caption">手机网络 · {{network}}</text>
+      <text wx:if="{{privacyStatus}}" class="connect-caption">{{privacyStatus}}</text>
+      <text wx:if="{{printerMessage}}" class="connect-caption">{{printerMessage}}</text>
+      <text wx:if="{{printerCode}}" class="connect-code">{{printerCode}}</text>
+      <text class="connect-help">检查 Mac 已唤醒，Hub 正在运行，且防火墙允许 Hub 的端口。访客网络、VPN 或路由器隔离可能阻止连接。</text>
+      <view class="connect-actions">
+        <button class="connect-button connect-secondary" bindtap="openSystemPermissions">手机权限</button>
+        <button class="connect-button connect-secondary" bindtap="openPrivacy">隐私指引</button>
+      </view>
+    </view>
+  </view>
+  <button wx:if="{{paired}}" class="connect-remove" bindtap="disconnect"
+    disabled="{{pairing || scanning || disconnecting}}">移除此手机的连接</button>
+</view>

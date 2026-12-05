@@ -47,7 +47,21 @@ const cleanupOptions = [
   { scope: 'photos', label: '照片资料' },
   { scope: 'history', label: '打印历史' },
 ] as const
+const emptyConnection = {
+  paired: false,
+  busy: false,
+  connectedAddress: '',
+  isHttp: false,
+  status: null as HubStatus | null,
+  freeStorage: '',
+  privacy: null as PrivacyStatus | null,
+  temporarySize: '',
+  photosSize: '',
+  preview: null as CleanupPreview | null,
+  cleanupOutcome: '',
+}
 let session: SettingsSession | undefined
+let visible = false
 
 function readableBytes(bytes: number): string {
   if (bytes < 1024) return bytes + ' B'
@@ -69,59 +83,84 @@ function authorize(current: SettingsSession, operation: string): Promise<boolean
   )
 }
 
-function clearCredential(current: SettingsSession) {
+function sameConnection(left: Companion, right: Companion): boolean {
+  return left.hubId === right.hubId && left.token === right.token
+    && left.baseUrl === right.baseUrl && left.httpAccepted === right.httpAccepted
+}
+
+function clearCredential(current: SettingsSession): boolean {
   const active = getCompanion()
-  if (active?.hubId === current.device.hubId && active.token === current.device.token) {
-    forgetCompanion(current.device.hubId)
-  }
+  if (!active) return true
+  if (active.hubId !== current.device.hubId || active.token !== current.device.token) return false
+  forgetCompanion(current.device.hubId)
+  return true
 }
 
 Page({
   data: {
-    paired: false,
-    busy: false,
-    connectedAddress: '',
-    isHttp: false,
-    status: null as HubStatus | null,
-    freeStorage: '',
-    privacy: null as PrivacyStatus | null,
-    temporarySize: '',
-    photosSize: '',
+    ...emptyConnection,
     cleanupOptions,
-    preview: null as CleanupPreview | null,
-    cleanupOutcome: '',
     message: '',
   },
 
-  onLoad() {
+  onShow() {
+    visible = true
+    this.refreshConnection()
+  },
+
+  onHide() { visible = false },
+
+  onUnload() {
+    visible = false
+    session = undefined
+  },
+
+  refreshConnection() {
     try {
       const device = getCompanion()
-      if (!device) return
-      const isHttp = device.baseUrl.startsWith('http://')
-      if (isHttp && !device.httpAccepted) {
-        this.setData({ message: '请返回首页，重新确认可信局域网连接。' })
+      if (!device) {
+        this.resetConnection('')
         return
       }
-      session = {
-        device,
-        transport: new LocalTransport(device.baseUrl, device),
-        headers: isHttp ? { 'X-PrintStudio-Allow-Cleartext': 'once' } : undefined,
+      const isHttp = device.baseUrl.startsWith('http://')
+      if (isHttp && !device.httpAccepted) {
+        this.resetConnection('请在连接页面重新确认可信局域网连接。')
+        return
       }
-      this.setData({ paired: true, connectedAddress: device.baseUrl, isHttp })
+      if (!session || !sameConnection(session.device, device)) {
+        session = {
+          device,
+          transport: new LocalTransport(device.baseUrl, device),
+          headers: isHttp ? { 'X-PrintStudio-Allow-Cleartext': 'once' } : undefined,
+        }
+        this.setData({
+          ...emptyConnection, paired: true, connectedAddress: device.baseUrl, isHttp, message: '',
+        })
+      }
       void this.refreshStatus()
     } catch (error) {
-      this.setData({ message: messageFrom(error) })
+      this.resetConnection(messageFrom(error))
     }
   },
 
-  onUnload() { session = undefined },
+  resetConnection(message: string) {
+    session = undefined
+    this.setData({ ...emptyConnection, message })
+  },
 
   dismissMessage() { this.setData({ message: '' }) },
 
   goHome() {
-    wx.reLaunch({
+    wx.switchTab({
       url: '/pages/index/index',
-      fail: () => this.setData({ message: '无法返回首页，请使用微信返回按钮。' }),
+      fail: () => this.setData({ message: '无法打开首页，请轻点底部的首页标签。' }),
+    })
+  },
+
+  goConnect() {
+    wx.navigateTo({
+      url: '/pages/connect/index',
+      fail: () => this.setData({ message: '无法打开连接页面，请重试。' }),
     })
   },
 
@@ -147,7 +186,7 @@ Page({
     if (!current || this.data.busy) return
     this.setData({ busy: true, message: '' })
     try {
-      if (!await authorize(current, '查看 Mac 上与此设备关联的资料统计。') || session !== current) return
+      if (!await authorize(current, '查看 Mac 上与此设备关联的资料统计。') || session !== current || !visible) return
       const privacy = await current.transport.request<PrivacyStatus>('/privacy', undefined, current.headers)
       if (session === current) this.setData({
         privacy,
@@ -167,7 +206,7 @@ Page({
     if (!current || !option || this.data.busy) return
     this.setData({ busy: true, message: '', cleanupOutcome: '', preview: null })
     try {
-      if (!await authorize(current, '预览清理' + option.label + '的范围。') || session !== current) return
+      if (!await authorize(current, '预览清理' + option.label + '的范围。') || session !== current || !visible) return
       const result = await current.transport.request<CleanupResult>(
         '/privacy/cleanup', { scope: option.scope, dryRun: true }, current.headers,
       )
@@ -196,8 +235,8 @@ Page({
         '预计删除 ' + preview.summary + '。此操作不可恢复，实际结果以 Mac 清理时的状态为准。',
         '永久清理',
       )
-      if (!accepted || session !== current) return
-      if (!await authorize(current, '向 Mac 发送已确认的清理请求。') || session !== current) return
+      if (!accepted || session !== current || !visible) return
+      if (!await authorize(current, '向 Mac 发送已确认的清理请求。') || session !== current || !visible) return
       this.setData({ preview: null, privacy: null })
       const result = await current.transport.request<CleanupResult>(
         '/privacy/cleanup', { scope: preview.scope, dryRun: false, confirm: 'DELETE' }, current.headers,
@@ -224,8 +263,8 @@ Page({
         '此后这台手机需要重新配对。Mac 上的文件、照片和打印历史按原设置保留。',
         '撤销连接',
       )
-      if (!approved || session !== current) return
-      if (!await authorize(current, '向 Mac 发送撤销本机授权的请求。') || session !== current) return
+      if (!approved || session !== current || !visible) return
+      if (!await authorize(current, '向 Mac 发送撤销本机授权的请求。') || session !== current || !visible) return
       const result = await current.transport.request<{ revoked: boolean }>('/devices/current/revoke', {}, current.headers)
       if (!result.revoked) throw new Error('Hub 未确认撤销，请刷新状态后重试。')
       this.handleRevoked(current, '已撤销本机连接。')
@@ -245,21 +284,26 @@ Page({
   },
 
   handleRevoked(current: SettingsSession, message: string) {
+    let revokedActive: boolean
     try {
-      clearCredential(current)
+      revokedActive = clearCredential(current)
     } catch {
       if (session === current) {
-        this.setData({ message: message + ' 本机未能更新连接记录。请返回首页刷新连接。' })
+        this.resetConnection(message + ' 本机未能更新连接记录，请重新配对。')
       }
       return
     }
     if (session !== current) return
-    session = undefined
-    this.setData({ paired: false, busy: false, status: null, privacy: null, preview: null, cleanupOutcome: '', message })
-    wx.reLaunch({
+    this.resetConnection(message)
+    if (!visible) return
+    if (!revokedActive) {
+      this.refreshConnection()
+      return
+    }
+    wx.switchTab({
       url: '/pages/index/index',
       success: () => wx.showToast({ title: message, icon: 'none' }),
-      fail: () => this.setData({ message: message + ' 请手动返回首页。' }),
+      fail: () => this.setData({ message: message + ' 请轻点底部的首页标签。' }),
     })
   },
 })

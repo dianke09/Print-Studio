@@ -76,6 +76,10 @@ const httpGrant = { 'X-PrintStudio-Allow-Cleartext': 'once' }
 const filters: ScanFilter[] = ['color', 'gray', 'bw', 'shadow']
 const papers = ['auto', 'a4', 'letter'] as const
 const resolutions = [150, 200, 300]
+const toolModes = {
+  scan: { title: '拍照扫描', caption: '校正照片中的纸张，生成扫描 PDF。' },
+  pdf: { title: 'PDF 工具', caption: '合并、拆分、压缩或转换文件。' },
+}
 const actions = [
   { id: 'merge', label: '合并 PDF' },
   { id: 'extract', label: '提取指定页' },
@@ -93,6 +97,10 @@ const warningMessages: Record<string, string> = {
   SCAN_LOW_RESOLUTION: '部分扫描页的原图分辨率低于指定 DPI。',
 }
 let session: ToolSession | undefined
+
+function isToolMode(value: unknown): value is ToolOperation {
+  return value === 'scan' || value === 'pdf'
+}
 
 function fullPage(): Quad { return [[0, 0], [1, 0], [1, 1], [0, 1]] }
 
@@ -163,6 +171,9 @@ Page({
     ...privacyPromptData,
     connected: false,
     mode: 'scan' as ToolOperation,
+    dedicatedMode: false,
+    pageTitle: '扫描与 PDF',
+    pageCaption: '把纸质文件扫描成 PDF，或合并、拆分和转换已有文件。',
     actionIndex: 0,
     actionLabels: actions.map((action) => action.label),
     action: 'merge' as typeof actions[number]['id'],
@@ -204,7 +215,19 @@ Page({
 
   ...privacyPromptActions,
 
-  onLoad() {
+  onLoad(query?: Record<string, string | undefined>) {
+    const requestedMode = query?.mode
+    if (isToolMode(requestedMode)) {
+      const { title, caption } = toolModes[requestedMode]
+      this.setData({
+        mode: requestedMode,
+        source: requestedMode,
+        dedicatedMode: true,
+        pageTitle: title,
+        pageCaption: caption,
+      })
+      wx.setNavigationBarTitle({ title })
+    }
     try {
       const device = getCompanion()
       if (!device) {
@@ -251,9 +274,9 @@ Page({
   },
 
   chooseMode(event: WechatMiniprogram.TouchEvent) {
-    if (this.data.busy) return
-    const mode = event.currentTarget.dataset.mode as ToolOperation
-    if (mode === this.data.mode) return
+    if (this.data.busy || this.data.dedicatedMode) return
+    const mode = event.currentTarget.dataset.mode
+    if (!isToolMode(mode) || mode === this.data.mode) return
     this.setData({ mode, status: '' })
     this.showSource(mode === 'scan' ? 'scan' : this.data.action === 'images-to-pdf' ? 'images' : 'pdf')
   },

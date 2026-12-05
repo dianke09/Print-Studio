@@ -1,0 +1,226 @@
+<import src="../../templates/privacy-prompt.wxml" />
+<view class="print-workspace">
+  <template is="filePrivacyPrompt" data="{{visible: privacyPromptVisible, message: privacyPromptMessage}}" />
+  <view wx:if="{{connectionStatus !== 'online'}}" class="card connection-required">
+    <text class="card-title">{{connectionStatus === 'checking' ? '正在连接 Mac…' : '连接 Mac'}}</text>
+    <text wx:if="{{connectionStatus !== 'checking'}}" class="helper section-note">{{connectionMessage || '连接轻印 Hub 后即可上传、预览和打印。'}}</text>
+    <view wx:if="{{connectionStatus !== 'checking'}}" class="actions">
+      <navigator class="button primary grow" url="/pages/connect/index">管理连接</navigator>
+      <button wx:if="{{connectionStatus === 'offline'}}" class="button secondary" bindtap="refreshConnection">重新连接</button>
+    </view>
+  </view>
+  <block wx:else>
+    <view class="stage-options" aria-label="文件打印步骤">
+      <button class="stage-button {{stage === 'import' ? 'stage-active' : ''}}" bindtap="showImportStage" aria-pressed="{{stage === 'import'}}"
+        disabled="{{transferBusy || selectingFile || printBusy}}">导入文件</button>
+      <button class="stage-button {{stage === 'print' ? 'stage-active' : ''}}" bindtap="showPrintStage" aria-pressed="{{stage === 'print'}}"
+        disabled="{{transferBusy || selectingFile || printBusy}}">打印设置</button>
+    </view>
+    <view class="card" wx:if="{{stage === 'import'}}">
+      <view class="card-heading"><text class="card-title">文件传输</text></view>
+      <view class="source-grid">
+        <button class="source source-chat" hover-class="home-press" bindtap="selectChatFile" disabled="{{transferBusy || selectingFile || printBusy}}">
+          <view class="source-top" aria-hidden="true"><view class="icon-tile"><view class="icon icon-file"></view></view><view class="chevron"></view></view>
+          <text class="source-label">聊天文件</text>
+          <text class="source-detail">可多选文档和图片</text>
+        </button>
+        <button class="source" hover-class="home-press" bindtap="selectPhoto" disabled="{{transferBusy || selectingFile || printBusy}}">
+          <view class="source-top" aria-hidden="true"><view class="icon-tile"><view class="icon icon-image"></view></view><view class="chevron"></view></view>
+          <text class="source-label">相册 / 拍照</text>
+          <text class="source-detail">可多选照片原图</text>
+        </button>
+      </view>
+
+      <view wx:if="{{importRows.length > 1}}" class="file-detail import-selection">
+        <view class="import-heading">
+          <text class="field-label">已选 {{importRows.length}} 项</text>
+          <text class="helper">已上传 {{importRows.length - pendingImportCount}} 项</text>
+        </view>
+        <view wx:for="{{importRows}}" wx:key="id" class="import-row {{activeImportId === item.id ? 'import-current' : ''}}">
+          <button class="import-file" bindtap="selectImportedFile" data-id="{{item.id}}" disabled="{{transferBusy || selectingFile || printBusy}}" aria-label="选择 {{item.name}}">
+            <text class="file-name">{{index + 1}}. {{item.name}}</text>
+            <text class="helper">{{item.size}} · {{item.state}}</text>
+          </button>
+          <button class="import-remove" bindtap="removeImportedFile" data-id="{{item.id}}" disabled="{{transferBusy || selectingFile || printBusy}}" aria-label="移除 {{item.name}}">移除</button>
+        </view>
+        <button wx:if="{{pendingImportCount > 1 || (pendingImportCount && !fileName) || uploadingBatch}}" class="button primary full" bindtap="uploadAllSelected" disabled="{{transferBusy || selectingFile || printBusy}}">{{uploadingBatch ? '正在依次上传' : '上传剩余 ' + pendingImportCount + ' 项'}}</button>
+        <button wx:if="{{printableImportCount > 1}}" class="button secondary full" bindtap="openImportedBatch" disabled="{{transferBusy || selectingFile || printBusy}}">批量打印或导出 · {{printableImportCount}} 项</button>
+      </view>
+
+      <view wx:if="{{fileName}}" class="file-detail">
+        <view class="file-meta">
+          <text class="file-name">{{fileName}}</text>
+          <text class="helper">{{fileSize}}</text>
+        </view>
+        <view class="inline-field">
+          <view class="field-copy">
+            <text class="field-label">敏感文件</text>
+            <text class="helper">请手动标记证件照等敏感内容。</text>
+          </view>
+          <switch color="#1E654C" checked="{{sensitive}}" disabled="{{transferBusy || passwordRequired}}" aria-label="标记为敏感文件" bindchange="markSensitive" />
+        </view>
+        <label wx:if="{{passwordRequired}}" class="field password-field">
+          <text class="field-label">PDF 密码</text>
+          <input class="input" aria-label="PDF 密码" password="{{true}}" value="{{password}}" maxlength="256" bindinput="editPassword" placeholder="仅用于本次转换" />
+        </label>
+        <progress wx:if="{{uploading}}" percent="{{uploadProgress}}" activeColor="#376653" backgroundColor="#DDE4DF" stroke-width="5" show-info />
+        <view class="actions">
+          <button class="button {{pendingImportCount > 1 ? 'secondary' : 'primary'}} grow" bindtap="uploadSelected" disabled="{{transferBusy || selectingFile || printBusy}}">{{uploading ? '正在上传' : (pendingImportCount > 1 ? '只上传此文件' : '上传文件')}}</button>
+          <button wx:if="{{uploading}}" class="button secondary" bindtap="abortUpload">取消上传</button>
+          <button wx:elif="{{importRows.length === 1}}" class="button secondary" bindtap="removeImportedFile" data-id="{{activeImportId}}" disabled="{{transferBusy || selectingFile || printBusy}}">移除</button>
+        </view>
+      </view>
+
+      <view wx:if="{{asset}}" class="file-detail">
+        <view class="file-meta">
+          <text class="file-name">{{asset.name}}</text>
+          <text class="helper">{{convertedPdf ? '已转换 · ' + convertedPdf.pageCount + ' 页' : '已上传' + (asset.pageCount ? ' · ' + asset.pageCount + ' 页' : '')}}{{assetSensitive ? ' · 敏感' : ''}}</text>
+        </view>
+        <text wx:if="{{convertedPdf && convertedPdf.warning}}" class="notice">{{convertedPdf.warning}}</text>
+        <view wx:if="{{asset.pageCount === 0 && !convertedPdf}}" class="actions">
+          <button wx:if="{{!transferBusy}}" class="button secondary grow" bindtap="startConversion">转换为 PDF</button>
+          <button wx:elif="{{conversionCanCancel}}" class="button secondary" bindtap="cancelConversion" disabled="{{conversionCancelling}}">取消转换</button>
+        </view>
+        <view wx:else class="actions">
+          <button class="button secondary grow" bindtap="openAsset" disabled="{{transferBusy}}">预览</button>
+          <button wx:if="{{convertedPdf || asset.mime === 'application/pdf'}}" class="button secondary" bindtap="downloadSelectedAsset" disabled="{{transferBusy}}">下载并打开 PDF</button>
+          <button wx:else class="button secondary" bindtap="savePhoto" disabled="{{transferBusy}}">保存到相册</button>
+        </view>
+        <button wx:if="{{convertedPdf || asset.pageCount > 0}}" class="button primary full" bindtap="showPrintStage" disabled="{{transferBusy || printBusy}}">设置打印</button>
+        <view wx:if="{{previewPath}}" class="preview">
+          <image class="preview-image" src="{{previewPath}}" mode="widthFix" lazy-load bindtap="viewPageImage" aria-label="放大文件预览" />
+          <view class="pager" wx:if="{{(convertedPdf ? convertedPdf.pageCount : asset.pageCount) > 1}}">
+            <button class="button secondary" bindtap="previousPage" disabled="{{transferBusy || assetPage <= 1}}">上一页</button>
+            <text class="helper">{{assetPage}} / {{convertedPdf ? convertedPdf.pageCount : asset.pageCount}}</text>
+            <button class="button secondary" bindtap="nextPage" disabled="{{transferBusy || assetPage >= (convertedPdf ? convertedPdf.pageCount : asset.pageCount)}}">下一页</button>
+          </view>
+        </view>
+      </view>
+      <text wx:if="{{transferMessage}}" class="notice" aria-live="polite">{{transferMessage}}</text>
+      <button wx:if="{{showPermissionSettings}}" class="link" bindtap="openWechatPermissions">微信小程序权限设置</button>
+    </view>
+
+    <view class="card" wx:else>
+      <view class="card-heading">
+        <text class="card-title">打印与预览</text>
+        <button wx:if="{{connectionStatus === 'online'}}" class="button secondary queue-refresh" bindtap="refreshPrinters" disabled="{{printerLoading || printBusy}}">{{printerLoading ? '读取中…' : '刷新打印机'}}</button>
+      </view>
+      <view wx:if="{{hasPrinter}}" class="queues">
+        <view class="queue" wx:for="{{printers}}" wx:key="id">
+          <view class="queue-identity">
+            <text class="queue-name">{{item.name}}</text>
+            <text wx:if="{{item.queueName && item.queueName !== item.name}}" class="helper queue-id">{{item.queueName}}</text>
+          </view>
+          <text class="helper queue-state">{{item.status}}{{item.default ? ' · 默认' : ''}}{{item.verified ? '' : ' · 待实测'}}</text>
+        </view>
+      </view>
+      <text wx:if="{{printerMessage}}" class="helper" aria-live="polite">{{printerMessage}}</text>
+      <text wx:if="{{printerDiagnostic}}" class="helper">{{printerDiagnostic}}</text>
+
+      <block wx:if="{{ready}}">
+        <view class="file-detail">
+          <text class="queue-name">打印就绪预览</text>
+          <text class="helper">{{printSummary}}</text>
+          <view class="stats">
+            <view><text class="stat-number">{{ready.contentPages}}</text><text>内容页</text></view>
+            <view><text class="stat-number">{{ready.outputSides}}</text><text>每份输出面</text></view>
+            <view><text class="stat-number">{{ready.sheetsPerCopy}}</text><text>每份纸数</text></view>
+            <view><text class="stat-number">{{ready.totalSheets}}</text><text>预计总纸数</text></view>
+          </view>
+          <text wx:if="{{printWarning}}" class="notice">{{printWarning}}</text>
+          <view wx:if="{{readyImage}}" class="preview">
+            <image class="preview-image" src="{{readyImage}}" mode="widthFix" lazy-load bindtap="viewReadyImage" aria-label="放大打印就绪预览" />
+            <view wx:if="{{ready.readyPageCount > 1}}" class="pager">
+              <button class="button secondary" bindtap="previousReadyPage" disabled="{{printBusy || readyPage <= 1}}">上一面</button>
+              <text class="helper">{{readyPage}} / {{ready.readyPageCount}}</text>
+              <button class="button secondary" bindtap="nextReadyPage" disabled="{{printBusy || readyPage >= ready.readyPageCount}}">下一面</button>
+            </view>
+          </view>
+          <button wx:else class="button secondary full" bindtap="showReadyImage" disabled="{{printBusy}}">查看打印就绪预览</button>
+          <view wx:if="{{job}}" class="job-status" aria-live="polite">
+            <text class="field-label">{{jobLabel}}</text>
+            <text wx:if="{{job.spoolId}}" class="helper">系统队列号 {{job.spoolId}}</text>
+            <view class="actions">
+              <button class="button secondary" bindtap="refreshJob" disabled="{{printBusy}}">刷新任务</button>
+              <button wx:if="{{canCancel}}" class="button secondary" bindtap="cancelJob" disabled="{{printBusy}}">请求取消</button>
+            </view>
+          </view>
+          <button wx:if="{{readyForPrinter && !job}}" class="button primary full" bindtap="submitPrint" disabled="{{printBusy || (!readyImage && !retrySubmission)}}">{{retrySubmission ? '以原编号确认任务' : '确认打印'}}</button>
+          <view class="actions">
+            <button class="button {{readyForPrinter ? 'secondary' : 'primary'}} grow" bindtap="saveReadyPdf" disabled="{{printBusy}}">下载打印就绪 PDF</button>
+            <button class="button secondary" bindtap="clearPreview" disabled="{{printBusy}}">重新设置打印</button>
+          </view>
+        </view>
+      </block>
+
+      <view wx:elif="{{asset && (asset.pageCount > 0 || convertedPdf)}}" class="file-detail print-form">
+        <view class="print-source">
+          <text class="file-name">{{asset.name}}</text>
+          <text class="helper">{{convertedPdf ? convertedPdf.pageCount : asset.pageCount}} 页</text>
+        </view>
+        <label class="field">
+          <text class="field-label">输出到</text>
+          <picker aria-label="输出到" range="{{printerOptions}}" value="{{printerIndex}}" bindchange="selectPrinter" disabled="{{printBusy || printerLoading}}">
+            <view class="input picker">{{printerOptions[printerIndex]}}</view>
+          </picker>
+        </label>
+
+        <view wx:if="{{duplexOptions.length}}" class="field print-sides">
+          <text class="field-label">单双面</text>
+          <view class="sides-options" aria-label="打印单双面">
+            <button wx:for="{{duplexOptions}}" wx:key="value" class="button side-option {{duplex === item.value ? 'side-selected' : 'secondary'}}"
+              data-duplex="{{item.value}}" bindtap="selectDuplex" aria-pressed="{{duplex === item.value}}" disabled="{{printBusy || printerLoading}}">{{item.label}}</button>
+          </view>
+        </view>
+
+        <label wx:if="{{comboOptions.length}}" class="field">
+          <text class="field-label">实测组合</text>
+          <picker aria-label="实测组合" range="{{comboOptions}}" value="{{comboIndex}}" bindchange="selectCombination" disabled="{{printBusy || printerLoading}}">
+            <view class="input picker multiline">{{comboOptions[comboIndex]}}</view>
+          </picker>
+        </label>
+
+        <view class="form-grid">
+          <label class="field">
+            <text class="field-label">页码</text>
+            <input class="input" aria-label="页码" value="{{pageRange}}" maxlength="1024" placeholder="all 或 1-3,5" bindinput="editPageRange" />
+          </label>
+          <label class="field">
+            <text class="field-label">份数</text>
+            <input class="input" aria-label="份数" type="number" value="{{copies}}" maxlength="2" bindinput="editCopies" />
+          </label>
+          <label class="field">
+            <text class="field-label">排序</text>
+            <picker aria-label="排序" range="{{pageOrders}}" value="{{pageOrderIndex}}" bindchange="selectOrder">
+              <view class="input picker">{{pageOrders[pageOrderIndex]}}</view>
+            </picker>
+          </label>
+          <label class="field">
+            <text class="field-label">排版</text>
+            <picker aria-label="排版" range="{{nUpOptions}}" value="{{nUpIndex}}" bindchange="selectNUp">
+              <view class="input picker">{{nUpOptions[nUpIndex]}}</view>
+            </picker>
+          </label>
+        </view>
+        <view wx:if="{{printerIndex > 0 && capabilityState === 'unverified' && !printerLoading}}" class="print-capability">
+          <text class="field-label">已发现队列，待完成出纸实测</text>
+          <text wx:if="{{setupPrintCommand}}" class="helper">在 Mac 终端进入新版项目目录，运行以下命令。确认样张后，再刷新打印机。</text>
+          <text wx:if="{{setupPrintCommand}}" class="print-setup-command" selectable>{{setupPrintCommand}}</text>
+          <text wx:else class="helper">在 Mac 完成当前队列的出纸实测后，刷新打印机。</text>
+          <button class="button primary full" bindtap="previewAsPdf" disabled="{{printBusy || transferBusy}}">{{printBusy ? '正在准备' : '仅生成 PDF 预览'}}</button>
+        </view>
+        <block wx:else>
+          <text wx:if="{{printerIndex > 0 && capabilityState === 'error'}}" class="helper section-note">刷新打印机以重试，或在输出目标选择 PDF 导出。</text>
+          <text wx:elif="{{printerIndex > 0 && capabilityState === 'verified' && !comboIndex}}" class="helper section-note">{{duplex ? '请选择实测组合。' : '请选择单双面。'}}</text>
+          <button class="button primary full" bindtap="producePreview" disabled="{{printBusy || transferBusy || (printerIndex > 0 && (printerLoading || capabilityState !== 'verified' || !comboIndex))}}">{{printerIndex > 0 && (printerLoading || capabilityState === 'loading') ? '正在读取打印选项' : (printBusy ? '正在准备' : '生成打印预览')}}</button>
+        </block>
+      </view>
+      <view wx:else class="file-detail">
+        <text class="helper">{{asset ? '文件转换完成后即可生成打印预览。' : '先导入要打印的文件。'}}</text>
+        <button class="button secondary full" bindtap="showImportStage">返回导入文件</button>
+      </view>
+      <text wx:if="{{printMessage}}" class="notice" aria-live="polite">{{printMessage}}</text>
+    </view>
+
+  </block>
+</view>

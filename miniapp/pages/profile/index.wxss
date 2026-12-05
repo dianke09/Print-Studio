@@ -1,0 +1,259 @@
+.tab-page {
+  max-width: 980rpx;
+  margin: 0 auto;
+  padding: 32rpx 28rpx calc(44rpx + env(safe-area-inset-bottom));
+}
+
+.page-title,
+.device-title,
+.device-state,
+.device-address,
+.row-title,
+.notice {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.page-title {
+  margin: 4rpx 4rpx 28rpx;
+  color: #153830;
+  font-size: 46rpx;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.device-card {
+  padding: 24rpx;
+  border: 1rpx solid #d7e6da;
+  border-radius: 24rpx;
+  background: #eaf3ec;
+}
+
+.device-summary,
+.profile-row {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+}
+
+.device-copy,
+.row-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.device-mark,
+.row-mark {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 66rpx;
+  flex: 0 0 66rpx;
+  border-radius: 16rpx;
+  color: #327159;
+  background: #dcece0;
+}
+
+.device-icon {
+  position: relative;
+  width: 23rpx;
+  height: 35rpx;
+  border: 2rpx solid currentColor;
+  border-radius: 5rpx;
+}
+
+.device-icon::after {
+  position: absolute;
+  bottom: 5rpx;
+  left: 6rpx;
+  width: 7rpx;
+  border-top: 2rpx solid currentColor;
+  content: '';
+}
+
+.device-title {
+  color: #153830;
+  font-size: 33rpx;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.device-state,
+.device-address {
+  margin-top: 5rpx;
+  color: #536960;
+  font-size: 26rpx;
+  line-height: 1.45;
+}
+
+.device-state.is-paired {
+  color: #1e654c;
+}
+
+.device-address {
+  color: #315447;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 24rpx;
+}
+
+.device-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 88rpx;
+  margin-top: 18rpx;
+  padding: 12rpx 22rpx;
+  border: 1rpx solid #c9ded0;
+  border-radius: 16rpx;
+  color: #1e654c;
+  background: #fff;
+  font-size: 28rpx;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.profile-list {
+  margin-top: 20rpx;
+  border: 1rpx solid #dfe8e1;
+  border-radius: 24rpx;
+  background: #fff;
+}
+
+.profile-row {
+  width: 100%;
+  min-height: 105rpx;
+  margin: 0;
+  padding: 18rpx 22rpx;
+  border: 0;
+  border-radius: 0;
+  color: #153830;
+  background: transparent;
+  font-size: 29rpx;
+  font-weight: 650;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.profile-row + .profile-row {
+  border-top: 1rpx solid #e7eee8;
+}
+
+.row-mark {
+  height: 57rpx;
+  flex-basis: 57rpx;
+  border-radius: 14rpx;
+  background: #e7f1e9;
+}
+
+.row-icon {
+  position: relative;
+  width: 28rpx;
+  height: 29rpx;
+  border: 2rpx solid currentColor;
+}
+
+.icon-favorite {
+  width: 22rpx;
+  border-radius: 3rpx;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
+  background: #327159;
+}
+
+.icon-favorite::after {
+  position: absolute;
+  inset: 1rpx;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
+  background: #e7f1e9;
+  content: '';
+}
+
+.icon-history {
+  border-radius: 50%;
+}
+
+.icon-history::after {
+  position: absolute;
+  top: 5rpx;
+  left: 11rpx;
+  width: 6rpx;
+  height: 8rpx;
+  border-left: 2rpx solid currentColor;
+  border-bottom: 2rpx solid currentColor;
+  content: '';
+}
+
+.icon-settings {
+  width: 27rpx;
+  height: 22rpx;
+  border-right: 0;
+  border-left: 0;
+}
+
+.icon-settings::before,
+.icon-settings::after {
+  position: absolute;
+  top: -6rpx;
+  left: 6rpx;
+  width: 7rpx;
+  height: 7rpx;
+  border: 2rpx solid currentColor;
+  border-radius: 50%;
+  background: #e7f1e9;
+  content: '';
+}
+
+.icon-settings::after {
+  top: auto;
+  bottom: -6rpx;
+  left: 16rpx;
+}
+
+.icon-privacy {
+  width: 24rpx;
+  height: 18rpx;
+  margin-top: 8rpx;
+  border-radius: 3rpx;
+}
+
+.icon-privacy::before {
+  position: absolute;
+  top: -12rpx;
+  left: 4rpx;
+  width: 12rpx;
+  height: 10rpx;
+  border: 2rpx solid currentColor;
+  border-bottom: 0;
+  border-radius: 8rpx 8rpx 0 0;
+  content: '';
+}
+
+.chevron {
+  flex: 0 0 13rpx;
+  height: 13rpx;
+  margin-right: 4rpx;
+  border-top: 2rpx solid #779387;
+  border-right: 2rpx solid #779387;
+  transform: rotate(45deg);
+}
+
+.notice {
+  margin: 0 20rpx 20rpx;
+  padding: 14rpx 16rpx;
+  border-radius: 14rpx;
+  color: #315447;
+  background: #eef4ee;
+  font-size: 27rpx;
+  line-height: 1.45;
+}
+
+.press {
+  opacity: 0.78;
+}
+
+@media (max-width: 374px) {
+  .device-action,
+  .profile-row {
+    min-height: 44px;
+  }
+}

@@ -1,0 +1,42 @@
+<view class="tab-page">
+  <text class="page-title">我的</text>
+
+  <view class="device-card">
+    <view class="device-summary">
+      <view class="device-mark" aria-hidden="true"><view class="device-icon"></view></view>
+      <view class="device-copy">
+        <text class="device-title">本机设备</text>
+        <text class="device-state {{paired ? 'is-paired' : ''}}">{{paired ? '已配对 Mac' : '尚未配对 Mac'}}</text>
+        <text wx:if="{{connectedAddress}}" class="device-address">{{connectedAddress}}</text>
+      </view>
+    </view>
+    <navigator class="device-action" url="/pages/connect/index" open-type="navigate" hover-class="press">{{paired ? '管理连接' : '连接 Mac'}}</navigator>
+  </view>
+
+  <view class="profile-list">
+    <navigator class="profile-row" url="{{paired ? '/pages/library/index?view=favorites' : '/pages/connect/index'}}" open-type="navigate" hover-class="press">
+      <view class="row-mark" aria-hidden="true"><view class="row-icon icon-favorite"></view></view>
+      <text class="row-title">收藏</text>
+      <view class="chevron" aria-hidden="true"></view>
+    </navigator>
+    <navigator class="profile-row" url="{{paired ? '/pages/library/index?view=history' : '/pages/connect/index'}}" open-type="navigate" hover-class="press">
+      <view class="row-mark" aria-hidden="true"><view class="row-icon icon-history"></view></view>
+      <text class="row-title">打印历史</text>
+      <view class="chevron" aria-hidden="true"></view>
+    </navigator>
+  </view>
+
+  <view class="profile-list">
+    <navigator class="profile-row" url="/pages/settings/index" open-type="navigate" hover-class="press">
+      <view class="row-mark" aria-hidden="true"><view class="row-icon icon-settings"></view></view>
+      <text class="row-title">设置与资料管理</text>
+      <view class="chevron" aria-hidden="true"></view>
+    </navigator>
+    <button class="profile-row" bindtap="openPrivacy" hover-class="press">
+      <view class="row-mark" aria-hidden="true"><view class="row-icon icon-privacy"></view></view>
+      <text class="row-title">小程序隐私指引</text>
+      <view class="chevron" aria-hidden="true"></view>
+    </button>
+    <text wx:if="{{privacyMessage}}" class="notice" aria-live="polite">{{privacyMessage}}</text>
+  </view>
+</view>

@@ -1,5 +1,41 @@
 {
-  "pages": ["pages/index/index", "pages/photo/index", "pages/tools/index", "pages/library/index", "pages/settings/index"],
+  "pages": [
+    "pages/index/index",
+    "pages/workbench/index",
+    "pages/profile/index",
+    "pages/settings/index",
+    "pages/connect/index",
+    "pages/print/index",
+    "pages/photo/index",
+    "pages/tools/index",
+    "pages/library/index"
+  ],
+  "tabBar": {
+    "color": "#68786F",
+    "selectedColor": "#1E654C",
+    "backgroundColor": "#FAFCFA",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页",
+        "iconPath": "assets/tab-bar/home.png",
+        "selectedIconPath": "assets/tab-bar/home-selected.png"
+      },
+      {
+        "pagePath": "pages/workbench/index",
+        "text": "工作台",
+        "iconPath": "assets/tab-bar/workbench.png",
+        "selectedIconPath": "assets/tab-bar/workbench-selected.png"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "text": "我的",
+        "iconPath": "assets/tab-bar/profile.png",
+        "selectedIconPath": "assets/tab-bar/profile-selected.png"
+      }
+    ]
+  },
   "window": {
     "navigationBarTitleText": "轻印",
     "navigationBarBackgroundColor": "#F3F6F3",

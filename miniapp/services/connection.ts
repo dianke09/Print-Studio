@@ -1,4 +1,5 @@
-import { PairCode } from './contracts'
+import type { HubIdentity, PairCode } from './contracts'
+import { LocalTransport } from './transport'
 
 export interface Companion {
   baseUrl: string
@@ -73,6 +74,18 @@ export function getCompanion(): Companion | undefined {
   const companion = vault.hubs[vault.active]
   if (companion?.token && normalizeAddress(companion.baseUrl) === companion.baseUrl) return companion
   return undefined
+}
+
+export async function checkCompanion(device: Companion): Promise<HubIdentity> {
+  const transport = device.baseUrl.startsWith('http://') ? 'http' : 'https'
+  if (transport === 'http' && !device.httpAccepted) {
+    throw new Error('请先明确授权使用可信局域网 HTTP。')
+  }
+  const health = await new LocalTransport(device.baseUrl).request<HubIdentity>('/health')
+  if (health.hubId !== device.hubId || health.transport !== transport) {
+    throw new Error('Mac 地址上的 Hub 身份已变化。请检查地址或重新配对。')
+  }
+  return health
 }
 
 export function saveCompanion(companion: Companion): void {

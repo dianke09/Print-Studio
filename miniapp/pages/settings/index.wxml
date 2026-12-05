@@ -1,13 +1,16 @@
 <view class="settings">
   <view class="page-header">
-    <text class="page-title">设置与隐私</text>
-    <text class="page-caption">查看 Mac 的运行状态，管理本机连接和此设备的资料。</text>
+    <text class="page-title">设置</text>
+    <text class="page-caption">查看轻印 Hub 的运行状态，管理设备连接和资料。</text>
   </view>
 
   <view wx:if="{{!paired}}" class="panel">
-    <view class="section-heading"><text class="section-title">连接 Mac</text></view>
-    <text class="helper">请在首页完成配对，以查看状态和管理资料。</text>
-    <button class="button secondary full" bindtap="goHome">返回首页</button>
+    <view class="section-heading"><text class="section-title">设备连接</text></view>
+    <text class="helper">配对 Mac 后，即可查看 Hub 状态和管理资料。</text>
+    <view class="actions">
+      <button class="button primary grow" bindtap="goConnect">连接 Mac</button>
+      <button class="button secondary grow" bindtap="goHome">返回首页</button>
+    </view>
   </view>
 
   <block wx:else>
@@ -81,7 +84,10 @@
     <view class="panel access-panel">
       <view class="section-heading"><text class="section-title">设备授权</text></view>
       <text class="helper">撤销后，这台手机需重新配对才能访问 Mac 上的 Hub。</text>
-      <button class="button danger full" bindtap="revokeDevice" disabled="{{busy}}">撤销此设备授权</button>
+      <view class="actions">
+        <button class="button secondary grow" bindtap="goConnect" disabled="{{busy}}">配对与连接</button>
+        <button class="button danger grow" bindtap="revokeDevice" disabled="{{busy}}">撤销此设备授权</button>
+      </view>
     </view>
   </block>
 

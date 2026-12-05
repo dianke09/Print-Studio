@@ -73,7 +73,7 @@ function isHttp(current: LibrarySession): boolean {
 
 function checkTransport(current: LibrarySession): void {
   if (isHttp(current) && !current.device.httpAccepted) {
-    throw new HubError('INSECURE_TRANSPORT', '请返回首页，重新确认可信局域网连接。')
+    throw new HubError('INSECURE_TRANSPORT', '请在连接页面重新确认可信局域网连接。')
   }
 }
 
@@ -225,10 +225,21 @@ Page({
   },
 
   onLoad(query?: Record<string, string | undefined>) {
+    const fromImport = query?.fromImport === '1'
+    const view = views.find((option) => option.id === query?.view)?.id ?? 'recent'
+    this.setData({ view: fromImport ? 'recent' : view })
+    this.connectLibrary(fromImport)
+  },
+
+  onShow() {
+    if (!this.data.connected) this.connectLibrary(false)
+  },
+
+  connectLibrary(fromImport: boolean) {
     try {
       const device = getCompanion()
       if (!device) {
-        this.setData({ status: '请先返回首页配对轻印 Hub。' })
+        this.setData({ status: '配对轻印 Hub 后，即可查看文件和打印历史。' })
         return
       }
       const current: LibrarySession = {
@@ -238,7 +249,9 @@ Page({
       const pending = wx.getStorageSync<PrintIntent | undefined>(printStorageKey(current))
       if (pending?.key && pending.items?.length) current.pendingPrint = pending
       session = current
-      this.setData({ connected: true, pendingPrint: !!current.pendingPrint, pendingBatch: !!current.pendingPrint?.batch })
+      this.setData({
+        connected: true, status: '', pendingPrint: !!current.pendingPrint, pendingBatch: !!current.pendingPrint?.batch,
+      })
       this.getOpenerEventChannel?.()?.once?.(batchImportEvent, (batch: BatchImport) => {
         if (session !== current || batch.hubId !== device.hubId) return
         if (current.pendingPrint) {
@@ -251,7 +264,7 @@ Page({
         this.setBatchSelection([...files.values()])
         void this.refreshBatchPrinters()
       })
-      if (query?.fromImport !== '1' && !isHttp(current)) void this.loadPage(false)
+      if (!fromImport && !isHttp(current)) void this.loadPage(false)
     } catch (error) {
       this.setData({ status: messageFrom(error) })
     }
@@ -263,6 +276,13 @@ Page({
     if (!current) return
     const files = wx.getFileSystemManager()
     for (const path of current.temporaryFiles) files.unlink({ filePath: path })
+  },
+
+  goConnect() {
+    wx.navigateTo({
+      url: '/pages/connect/index',
+      fail: () => this.setData({ status: '无法打开连接页面，请重试。' }),
+    })
   },
 
   chooseView(event: WechatMiniprogram.CustomEvent) {

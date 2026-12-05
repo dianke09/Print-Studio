@@ -1,0 +1,28 @@
+<view class="tab-page">
+  <text class="page-title">工作台</text>
+
+  <view wx:if="{{!paired}}" class="connection">
+    <text class="connection-copy">连接 Mac 后使用打印和文档工具。</text>
+    <navigator class="connection-action" url="/pages/connect/index" open-type="navigate" hover-class="press">连接 Mac</navigator>
+  </view>
+
+  <navigator class="print-entry" url="{{paired ? '/pages/print/index' : '/pages/connect/index'}}" open-type="navigate" hover-class="press">
+    <view class="print-mark" aria-hidden="true"><view class="print-body"></view><view class="print-paper"></view></view>
+    <view class="entry-copy">
+      <text class="print-title">文件打印</text>
+      <text class="print-detail">上传文档或照片，预览并打印</text>
+    </view>
+    <view class="chevron" aria-hidden="true"></view>
+  </navigator>
+
+  <view class="tool-list">
+    <navigator wx:for="{{tools}}" wx:key="id" class="tool-entry" url="{{paired ? item.url : '/pages/connect/index'}}" open-type="navigate" hover-class="press">
+      <view class="tool-mark" aria-hidden="true"><view class="tool-icon icon-{{item.id}}"></view></view>
+      <view class="entry-copy">
+        <text class="tool-title">{{item.label}}</text>
+        <text class="tool-detail">{{item.detail}}</text>
+      </view>
+      <view class="chevron" aria-hidden="true"></view>
+    </navigator>
+  </view>
+</view>

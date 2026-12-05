@@ -1,0 +1,273 @@
+.tab-page {
+  max-width: 980rpx;
+  margin: 0 auto;
+  padding: 32rpx 28rpx calc(44rpx + env(safe-area-inset-bottom));
+}
+
+.page-title {
+  display: block;
+  margin: 4rpx 4rpx 28rpx;
+  color: #153830;
+  font-size: 46rpx;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.connection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+  padding: 15rpx 18rpx 15rpx 22rpx;
+  border: 1rpx solid #d7e6da;
+  border-radius: 20rpx;
+  background: #eaf3ec;
+}
+
+.connection-copy {
+  flex: 1 1 250rpx;
+  min-width: 0;
+  color: #536960;
+  font-size: 26rpx;
+  line-height: 1.5;
+}
+
+.connection-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 88rpx;
+  padding: 8rpx 16rpx;
+  border: 1rpx solid #c9ded0;
+  border-radius: 15rpx;
+  color: #1e654c;
+  background: #fff;
+  font-size: 26rpx;
+  font-weight: 650;
+}
+
+.print-entry,
+.tool-entry {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  min-height: 104rpx;
+  padding: 22rpx;
+}
+
+.print-entry {
+  min-height: 166rpx;
+  padding: 26rpx;
+  border-radius: 24rpx;
+  color: #fff;
+  background: #1e654c;
+}
+
+.print-mark,
+.tool-mark {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 72rpx;
+  flex: 0 0 72rpx;
+  border-radius: 17rpx;
+}
+
+.print-mark {
+  color: #fff;
+  background: #417b62;
+}
+
+.print-body {
+  position: absolute;
+  top: 26rpx;
+  left: 16rpx;
+  width: 40rpx;
+  height: 23rpx;
+  border: 2rpx solid currentColor;
+  border-radius: 6rpx;
+}
+
+.print-body::before,
+.print-paper {
+  position: absolute;
+  width: 24rpx;
+  height: 15rpx;
+  border: 2rpx solid currentColor;
+  background: #417b62;
+}
+
+.print-body::before {
+  top: -12rpx;
+  left: 6rpx;
+  border-radius: 3rpx 3rpx 0 0;
+  content: '';
+}
+
+.print-paper {
+  top: 41rpx;
+  left: 24rpx;
+  border-radius: 0 0 3rpx 3rpx;
+}
+
+.entry-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.print-title,
+.print-detail,
+.tool-title,
+.tool-detail {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.print-title {
+  font-size: 36rpx;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.print-detail {
+  margin-top: 5rpx;
+  color: #e0efe3;
+  font-size: 26rpx;
+  line-height: 1.4;
+}
+
+.tool-list {
+  margin-top: 20rpx;
+  border: 1rpx solid #dfe8e1;
+  border-radius: 24rpx;
+  background: #fff;
+}
+
+.tool-entry + .tool-entry {
+  border-top: 1rpx solid #e7eee8;
+}
+
+.tool-mark {
+  height: 60rpx;
+  flex-basis: 60rpx;
+  border-radius: 15rpx;
+  color: #327159;
+  background: #e7f1e9;
+}
+
+.tool-icon {
+  position: relative;
+  width: 30rpx;
+  height: 28rpx;
+  border: 2rpx solid currentColor;
+  border-radius: 5rpx;
+}
+
+.icon-photo::before,
+.icon-photo::after,
+.icon-scan::after,
+.icon-pdf::after,
+.icon-files::after {
+  position: absolute;
+  content: '';
+}
+
+.icon-photo::before {
+  top: 4rpx;
+  left: 5rpx;
+  width: 6rpx;
+  height: 6rpx;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.icon-photo::after {
+  right: 3rpx;
+  bottom: 3rpx;
+  width: 13rpx;
+  height: 10rpx;
+  border-top: 2rpx solid currentColor;
+  border-left: 2rpx solid currentColor;
+  transform: skew(-27deg) rotate(16deg);
+}
+
+.icon-scan {
+  border-style: dashed;
+}
+
+.icon-scan::after {
+  top: 11rpx;
+  left: -5rpx;
+  width: 36rpx;
+  border-top: 2rpx solid currentColor;
+}
+
+.icon-pdf {
+  width: 23rpx;
+  height: 32rpx;
+}
+
+.icon-pdf::after {
+  top: 9rpx;
+  left: 4rpx;
+  width: 11rpx;
+  height: 8rpx;
+  border-top: 2rpx solid currentColor;
+  border-bottom: 2rpx solid currentColor;
+}
+
+.icon-files {
+  height: 22rpx;
+  margin-top: 4rpx;
+}
+
+.icon-files::after {
+  top: -7rpx;
+  left: -2rpx;
+  width: 12rpx;
+  height: 7rpx;
+  border: 2rpx solid currentColor;
+  border-bottom: 0;
+  border-radius: 4rpx 4rpx 0 0;
+  background: #e7f1e9;
+}
+
+.tool-title {
+  color: #153830;
+  font-size: 30rpx;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.tool-detail {
+  margin-top: 4rpx;
+  color: #536960;
+  font-size: 26rpx;
+  line-height: 1.45;
+}
+
+.chevron {
+  flex: 0 0 13rpx;
+  height: 13rpx;
+  margin-right: 4rpx;
+  border-top: 2rpx solid #779387;
+  border-right: 2rpx solid #779387;
+  transform: rotate(45deg);
+}
+
+.print-entry .chevron {
+  border-color: #cce3d3;
+}
+
+.press {
+  opacity: 0.78;
+}
+
+@media (max-width: 374px) {
+  .connection-action,
+  .tool-entry {
+    min-height: 44px;
+  }
+}
