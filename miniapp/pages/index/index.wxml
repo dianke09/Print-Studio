@@ -254,10 +254,18 @@
           </picker>
         </label>
 
+        <view wx:if="{{duplexOptions.length}}" class="field print-sides">
+          <text class="field-label">单双面</text>
+          <view class="sides-options" aria-label="打印单双面">
+            <button wx:for="{{duplexOptions}}" wx:key="value" class="button side-option {{duplex === item.value ? 'side-selected' : 'secondary'}}"
+              data-duplex="{{item.value}}" bindtap="selectDuplex" aria-pressed="{{duplex === item.value}}" disabled="{{printBusy || pairingBusy || printerLoading}}">{{item.label}}</button>
+          </view>
+        </view>
+
         <label wx:if="{{comboOptions.length}}" class="field">
           <text class="field-label">实测组合</text>
-          <picker aria-label="实测组合" range="{{comboOptions}}" value="{{comboIndex}}" bindchange="selectCombination" disabled="{{printBusy || pairingBusy}}">
-            <view class="input picker multiline">{{comboIndex >= 0 ? comboOptions[comboIndex] : '选择实测组合'}}</view>
+          <picker aria-label="实测组合" range="{{comboOptions}}" value="{{comboIndex}}" bindchange="selectCombination" disabled="{{printBusy || pairingBusy || printerLoading}}">
+            <view class="input picker multiline">{{comboOptions[comboIndex]}}</view>
           </picker>
         </label>
 
@@ -283,7 +291,18 @@
             </picker>
           </label>
         </view>
-        <button class="button primary full" bindtap="producePreview" disabled="{{printBusy || transferBusy || pairingBusy || (printerIndex > 0 && (printerLoading || !comboOptions.length || comboIndex < 0))}}">{{printBusy ? '正在准备' : '生成打印预览'}}</button>
+        <view wx:if="{{printerIndex > 0 && capabilityState === 'unverified' && !printerLoading}}" class="print-capability">
+          <text class="field-label">已发现队列，待完成出纸实测</text>
+          <text wx:if="{{setupPrintCommand}}" class="helper">在 Mac 终端进入新版项目目录，运行以下命令。确认样张后，再刷新打印机。</text>
+          <text wx:if="{{setupPrintCommand}}" class="print-setup-command" selectable>{{setupPrintCommand}}</text>
+          <text wx:else class="helper">在 Mac 完成当前队列的出纸实测后，刷新打印机。</text>
+          <button class="button primary full" bindtap="previewAsPdf" disabled="{{printBusy || transferBusy || pairingBusy}}">{{printBusy ? '正在准备' : '仅生成 PDF 预览'}}</button>
+        </view>
+        <block wx:else>
+          <text wx:if="{{printerIndex > 0 && capabilityState === 'error'}}" class="helper section-note">刷新打印机以重试，或在输出目标选择 PDF 导出。</text>
+          <text wx:elif="{{printerIndex > 0 && capabilityState === 'verified' && !comboIndex}}" class="helper section-note">{{duplex ? '请选择实测组合。' : '请选择单双面。'}}</text>
+          <button class="button primary full" bindtap="producePreview" disabled="{{printBusy || transferBusy || pairingBusy || (printerIndex > 0 && (printerLoading || capabilityState !== 'verified' || !comboIndex))}}">{{printerIndex > 0 && (printerLoading || capabilityState === 'loading') ? '正在读取打印选项' : (printBusy ? '正在准备' : '生成打印预览')}}</button>
+        </block>
       </view>
       <text wx:else class="helper section-note">{{asset ? '文件转换完成后，可生成打印就绪预览并导出 PDF。' : '上传一份文件后，可生成打印就绪预览并导出 PDF。'}}</text>
     </block>

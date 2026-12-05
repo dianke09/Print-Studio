@@ -207,6 +207,19 @@ def stop() -> None:
                                f" launchctl：{result.stderr.strip()}")
 
 
+def setup_a4(queue: str, mode: str) -> None:
+    from hub.printing.calibrate import configure_a4
+    from hub.printing.cups import CUPSAdapter
+
+    arguments = read_plist().get("ProgramArguments", [])
+    if not arguments:
+        raise ControlError("请先在这台 Mac 上安装轻印 Hub，再设置 A4 打印。")
+    configured_profile = _flag_value(arguments, "--profile")
+    data_directory = Path(_flag_value(arguments, "--data-dir") or DATA)
+    profile = Path(configured_profile) if configured_profile else data_directory / "capability-profile.json"
+    configure_a4(CUPSAdapter(), queue, profile, mode)
+
+
 @contextlib.contextmanager
 def operation_lock():
     ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -598,6 +611,10 @@ def parser() -> argparse.ArgumentParser:
     setup.add_argument("--disable-matting", action="store_true", help="停用本地模型且保留模型文件")
     sub.add_parser("start", help="启动 Hub")
     sub.add_parser("stop", help="停止当前登录会话的 Hub")
+    a4 = sub.add_parser("setup-a4", help="打印样张并保存已确认的 A4 普通纸单双面设置")
+    a4.add_argument("--queue", required=True, help="Mac 的系统打印队列名称")
+    a4.add_argument("--mode", choices=("all", "simplex", "long", "short"), default="all",
+                    help="选择测试单面、长边双面、短边双面或全部可用模式")
     sub.add_parser("status", help="查询本机 Hub 状态")
     sub.add_parser("diagnostics", help="查询本地 Hub 和 Mac 依赖")
     pair = sub.add_parser("pair-code", help="生成短时配对二维码")
@@ -636,7 +653,7 @@ def main(argv: list[str]) -> int:
     if command == "verify-backup":
         verify_backup(args.archive)
         return 0
-    if command in {"install", "start", "stop", "backup", "restore", "uninstall"}:
+    if command in {"install", "start", "stop", "setup-a4", "backup", "restore", "uninstall"}:
         require_mac()
         with operation_lock():
             if command == "install":
@@ -648,6 +665,8 @@ def main(argv: list[str]) -> int:
             elif command == "stop":
                 stop()
                 print("Hub 已停止。")
+            elif command == "setup-a4":
+                setup_a4(args.queue, args.mode)
             elif command == "backup":
                 backup(args.destination)
             elif command == "restore":

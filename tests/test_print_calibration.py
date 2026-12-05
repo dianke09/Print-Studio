@@ -1,0 +1,153 @@
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pikepdf
+import pytest
+from reportlab.lib.pagesizes import A4 as A4_POINTS
+
+from hub.printing.calibrate import configure_a4
+from hub.printing.cups import CUPSAdapter
+from hub.printing.profile import A4, read_verified_profile
+from hub.printing.types import OutcomeUnknown, PrinterQueue
+
+
+class FakeCUPS(CUPSAdapter):
+    def __init__(self):
+        self.queue = PrinterQueue(
+            name="Brother_DCP_T735DW", uri="dnssd://Brother._ipp._tcp.local./", system_version="15.4",
+            raw_options={}, accepting_jobs=True, queue_state="idle",
+            ipp_attributes={
+                "printer-make-and-model": ["Brother DCP-T735DW series"],
+                "media-supported": [A4], "media-type-supported": ["stationery"],
+                "sides-supported": ["one-sided", "two-sided-long-edge"],
+                "print-scaling-supported": ["none", "fit"],
+            },
+        )
+        self.submits = []
+        self.lost_response = False
+        self.change_during_test = False
+
+    def discover(self):
+        return [self.queue]
+
+    def submit(self, queue: str, title: str, file_path: Path, options: dict[str, str]) -> str:
+        with pikepdf.Pdf.open(file_path) as document:
+            assert len(document.pages) == 2
+            for page in document.pages:
+                assert [float(value) for value in page.mediabox] == pytest.approx([0, 0, *A4_POINTS], abs=0.001)
+        self.submits.append((queue, title, options))
+        if self.lost_response:
+            raise OutcomeUnknown("No local spool id")
+        if self.change_during_test:
+            self.queue = replace(self.queue, system_version="15.5")
+        return f"{queue}-{len(self.submits)}"
+
+
+def answers(monkeypatch, *values):
+    inputs = iter(values)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(inputs))
+
+
+def test_adds_only_physically_confirmed_a4_modes(tmp_path, monkeypatch, capsys):
+    adapter = FakeCUPS()
+    profile = tmp_path / "capability-profile.json"
+    answers(monkeypatch, "PRINT", "PASS", "PRINT", "PASS")
+    configure_a4(adapter, adapter.queue.name, profile, "all")
+
+    assert [options["sides"] for _, _, options in adapter.submits] == ["one-sided", "two-sided-long-edge"]
+    assert {options["print-scaling"] for _, _, options in adapter.submits} == {"none"}
+    assert len({title for _, title, _ in adapter.submits}) == 2
+    version, combinations, _ = read_verified_profile(profile, adapter.queue, require_airprint=True)
+    assert version != "unverified"
+    assert [(item["spec"]["duplex"], item["spec"]["orientation"]) for item in combinations] == [
+        ("simplex", "portrait"), ("long", "portrait"),
+    ]
+    data = json.loads(profile.read_text())
+    assert all("操作者核对" in item["evidence"] for item in data["verifiedCombinations"])
+    assert "跳过短边双面" in capsys.readouterr().out
+
+
+def test_preserves_matching_profile_and_refuses_other_queues(tmp_path, monkeypatch):
+    adapter = FakeCUPS()
+    profile = tmp_path / "capability-profile.json"
+    answers(monkeypatch, "PRINT", "PASS", "PRINT", "PASS")
+    configure_a4(adapter, adapter.queue.name, profile, "simplex")
+    simplex = json.loads(profile.read_text())["verifiedCombinations"][0]
+    configure_a4(adapter, adapter.queue.name, profile, "long")
+    assert json.loads(profile.read_text())["verifiedCombinations"][0] == simplex
+    original = profile.read_bytes()
+    adapter.queue = replace(adapter.queue, name="Other")
+    with pytest.raises(ValueError, match="其他队列"):
+        configure_a4(adapter, adapter.queue.name, profile, "simplex")
+    assert profile.read_bytes() == original and len(adapter.submits) == 2
+
+
+def test_each_dispatch_and_each_save_require_separate_confirmation(tmp_path, monkeypatch):
+    adapter = FakeCUPS()
+    profile = tmp_path / "capability-profile.json"
+    answers(monkeypatch, "yes", "PRINT", "")
+    configure_a4(adapter, adapter.queue.name, profile, "all")
+    assert len(adapter.submits) == 1 and adapter.submits[0][2]["sides"] == "two-sided-long-edge"
+    assert not profile.exists()
+
+
+def test_unknown_submission_stops_without_second_test_or_profile(tmp_path, monkeypatch):
+    adapter = FakeCUPS()
+    adapter.lost_response = True
+    profile = tmp_path / "capability-profile.json"
+    answers(monkeypatch, "PRINT")
+    with pytest.raises(ValueError, match="未收到任务 .*确认"):
+        configure_a4(adapter, adapter.queue.name, profile, "all")
+    assert len(adapter.submits) == 1 and not profile.exists()
+
+
+def test_changed_printer_fingerprint_cannot_be_registered(tmp_path, monkeypatch):
+    adapter = FakeCUPS()
+    adapter.change_during_test = True
+    profile = tmp_path / "capability-profile.json"
+    answers(monkeypatch, "PRINT", "PASS")
+    with pytest.raises(ValueError, match="能力在验证期间有变化"):
+        configure_a4(adapter, adapter.queue.name, profile, "long")
+    assert len(adapter.submits) == 1 and not profile.exists()
+
+
+def test_advertised_ppd_paper_and_edge_can_be_tested_with_legacy_scaling(tmp_path, monkeypatch, capsys):
+    adapter = FakeCUPS()
+    adapter.queue = replace(adapter.queue, ipp_attributes={}, raw_options={
+        "PageSize": ["*A4", "Letter"], "Duplex": ["*None", "DuplexTumble"], "MediaType": ["*Plain"],
+    })
+    profile = tmp_path / "capability-profile.json"
+    profile.write_text(json.dumps({
+        "model": "DCP-T735DW", "region": "CN", "adapter": "macos-airprint", "verifiedCombinations": [],
+    }))
+    answers(monkeypatch, "PRINT", "PASS")
+    configure_a4(adapter, adapter.queue.name, profile, "short")
+    assert adapter.submits[0][2] == {"PageSize": "A4", "Duplex": "DuplexTumble", "scaling": "100", "MediaType": "Plain"}
+    assert "100 mm 参考线" in capsys.readouterr().out
+    assert read_verified_profile(profile, adapter.queue, require_airprint=True)[0] != "unverified"
+
+
+def test_never_prints_with_explicitly_incompatible_scaling_or_duplex(tmp_path, monkeypatch):
+    adapter = FakeCUPS()
+    profile = tmp_path / "capability-profile.json"
+    answers(monkeypatch)
+    with pytest.raises(ValueError, match="未报告支持这种出纸方式"):
+        configure_a4(adapter, adapter.queue.name, profile, "short")
+    adapter.queue = replace(adapter.queue, ipp_attributes={
+        **adapter.queue.ipp_attributes, "print-scaling-supported": ["fit"],
+    })
+    with pytest.raises(ValueError, match="无法关闭二次缩放"):
+        configure_a4(adapter, adapter.queue.name, profile, "simplex")
+    assert adapter.submits == [] and not profile.exists()
+
+
+def test_offline_device_does_not_receive_a_test(tmp_path, monkeypatch):
+    adapter = FakeCUPS()
+    adapter.queue = replace(adapter.queue, ipp_attributes={
+        **adapter.queue.ipp_attributes, "printer-state-reasons": ["unable-to-connect-to-device"],
+    })
+    answers(monkeypatch, "PRINT")
+    with pytest.raises(ValueError, match="没有确认接受任务"):
+        configure_a4(adapter, adapter.queue.name, tmp_path / "profile.json", "simplex")
+    assert adapter.submits == []

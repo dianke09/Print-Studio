@@ -5,6 +5,28 @@ import pytest
 from deploy import manage
 
 
+@pytest.mark.parametrize("custom_profile", [True, False])
+def test_setup_a4_uses_the_installed_hubs_profile_without_stopping_it(tmp_path, monkeypatch, custom_profile):
+    from hub.printing import calibrate
+
+    queue_name = "Brother_DCP_T735DW"
+    data = tmp_path / "existing Hub data"
+    profile = tmp_path / "print profiles" / "custom.json"
+    arguments = ["python", "-m", "hub", "serve", "--data-dir", str(data)]
+    if custom_profile:
+        arguments.extend(("--profile", str(profile)))
+    monkeypatch.setattr(manage, "read_plist", lambda: {"ProgramArguments": arguments})
+    monkeypatch.setattr(manage, "ROOT", tmp_path / "management")
+    monkeypatch.setattr(manage, "require_mac", lambda: None)
+    monkeypatch.setattr(manage, "stop", lambda: pytest.fail("setup-a4 stopped the running Hub"))
+    monkeypatch.setattr(manage, "start", lambda: pytest.fail("setup-a4 started the Hub"))
+    requests = []
+    monkeypatch.setattr(calibrate, "configure_a4", lambda adapter, *args: requests.append(args))
+
+    assert manage.main(["setup-a4", "--queue", queue_name]) == 0
+    assert requests == [(queue_name, profile if custom_profile else data / "capability-profile.json", "all")]
+
+
 @pytest.fixture
 def previous_install(tmp_path, monkeypatch):
     root = tmp_path / "PrintStudio"
