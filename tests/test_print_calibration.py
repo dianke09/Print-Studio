@@ -96,6 +96,26 @@ def test_automatic_a4_recognizes_mac_ppd_duplex_aliases_with_automatic_media():
     }
 
 
+def test_brother_airprint_ppd_treats_stationery_as_ordinary_a4_paper():
+    queue = replace(FakeCUPS().queue, ipp_attributes={}, raw_options={
+        "ColorModel": ["Gray", "*RGB"],
+        "cupsPrintQuality": ["Draft", "*Normal", "High"],
+        "Duplex": ["None", "*DuplexNoTumble", "DuplexTumble"],
+        "PageSize": ["*A4", "A4.Fullbleed", "A5", "A6", "B5", "B6", "Letter"],
+        "MediaType": ["stationery", "photographic-glossy", "stationery-inkjet", "com.brother-bp71", "*any"],
+    })
+    combinations = automatic_a4_combinations(queue)
+    assert len(combinations) == 18
+    assert all(item["spec"]["paper"] == A4 and item["options"]["MediaType"] == "stationery" for item in combinations)
+    assert {item["spec"]["duplex"] for item in combinations} == {"simplex", "long", "short"}
+    assert {item["spec"]["colorMode"] for item in combinations} == {"auto", "mono", "color"}
+    black_white, = [item for item in combinations if (
+        item["spec"]["duplex"], item["spec"]["orientation"], item["spec"]["colorMode"],
+    ) == ("long", "landscape", "mono")]
+    assert black_white["options"]["ColorModel"] == "Gray"
+    assert black_white["options"]["Duplex"] == "DuplexNoTumble"
+
+
 def test_automatic_a4_device_fallback_requires_an_a4_ordinary_media_signal():
     queue = FakeCUPS().queue
     attributes = {

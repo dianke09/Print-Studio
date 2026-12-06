@@ -162,16 +162,24 @@ def test_airprint_a4_automatic_duplex_dispatch_revalidates_capabilities(tmp_path
         "media-supported": [A4],
         "media-type-supported": ["stationery"],
         "sides-supported": ["one-sided", "two-sided-long-edge", "two-sided-short-edge"],
-        "print-scaling-supported": ["none"],
+        "print-color-mode-supported": ["monochrome", "color"],
+        "print-scaling-supported": ["auto", "auto-fit", "fill", "fit", "none"],
         "document-format-supported": ["application/pdf"],
         "job-creation-attributes-supported": ["media", "media-type", "sides", "print-scaling"],
     }
     spool.queue = replace(
         spool.queue, uri="dnssd://Brother%20DCP-T735DW._ipp._tcp.local./", system_version="15.4",
         ipp_attributes=attributes,
+        raw_options={
+            "ColorModel": ["Gray", "*RGB"],
+            "Duplex": ["None", "*DuplexNoTumble", "DuplexTumble"],
+            "PageSize": ["*A4", "A4.Fullbleed", "A5", "A6", "Letter"],
+            "MediaType": ["stationery", "photographic-glossy", "stationery-inkjet", "com.brother-bp71", "*any"],
+        },
     )
     adapter = CUPSAdapter()
     monkeypatch.setattr(adapter, "discover_status", lambda: ([spool.queue], "ready"))
+    monkeypatch.setattr("hub.printing.service.read_device_attributes", lambda _: {})
     for operation in ("submit", "query", "find_attempt", "cancel"):
         monkeypatch.setattr(adapter, operation, getattr(spool, operation))
     runtime = Runtime(Settings(data_dir=tmp_path / "data"), print_adapter=adapter)
@@ -193,9 +201,10 @@ def test_airprint_a4_automatic_duplex_dispatch_revalidates_capabilities(tmp_path
         assert printer["capabilityState"] == caps["capabilityState"] == "automatic"
         assert printer["verifiedCombinations"] == caps["verifiedCombinations"] == []
         assert printer["automaticCombinations"] == caps["automaticCombinations"]
+        assert {item["spec"]["colorMode"] for item in caps["automaticCombinations"]} == {"auto", "mono", "color"}
         choices = {
             item["spec"]["duplex"]: item["spec"] for item in caps["automaticCombinations"]
-            if item["spec"]["orientation"] == "portrait"
+            if item["spec"]["orientation"] == "portrait" and item["spec"]["colorMode"] == "mono"
         }
         assert choices.keys() == {"simplex", "long", "short"}
 
@@ -225,6 +234,8 @@ def test_airprint_a4_automatic_duplex_dispatch_revalidates_capabilities(tmp_path
         (_, _, submitted, options), = spool.submissions
         assert options["media"] == A4 and options["print-scaling"] == "none"
         assert options["sides"] == "two-sided-long-edge"
+        assert options["media-type"] == "stationery"
+        assert options["print-color-mode"] == "monochrome"
         assert hashlib.sha256(submitted).hexdigest() == previews["long"]["readySha256"]
 
         spool.queue = replace(spool.queue, ipp_attributes={

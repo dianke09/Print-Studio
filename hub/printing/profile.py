@@ -58,6 +58,8 @@ _A4_SIDES = {
     "long": ("two-sided-long-edge", ("DuplexNoTumble", "LongEdge", "Top")),
     "short": ("two-sided-short-edge", ("DuplexTumble", "ShortEdge", "Bottom")),
 }
+PLAIN_MEDIA_VALUES = ("stationery", "plain", "plainpaper")
+ORDINARY_MEDIA_VALUES = {*PLAIN_MEDIA_VALUES, "auto", "automatic"}
 
 
 def combine_spec(spec: dict) -> dict:
@@ -104,7 +106,7 @@ def _option(queue: PrinterQueue, name: str, *allowed: str) -> tuple[str, str] | 
 def _device_supports_a4(queue: PrinterQueue) -> bool:
     papers = _choices(queue.device_attributes, "media-supported")
     media = _choices(queue.device_attributes, "media-type-supported")
-    return bool({A4, "a4"} & papers) and (not media or bool({"stationery", "plain", "auto"} & media))
+    return bool({A4, "a4"} & papers) and (not media or bool(ORDINARY_MEDIA_VALUES & media))
 
 
 def _a4_sides(queue: PrinterQueue, mode: str, *, automatic: bool) -> tuple[str, str] | None:
@@ -151,7 +153,8 @@ def a4_driver_options(queue: PrinterQueue, mode: str, *, automatic: bool = False
         scaling = ("scaling", "100")
 
     options = dict((paper, sides, scaling))
-    plain = _option(queue, "media-type", "stationery", "plain") or _option(queue, "MediaType", "Plain", "PlainPaper")
+    # AirPrint PPDs can use the IPP name "stationery" in the MediaType field.
+    plain = _option(queue, "media-type", *PLAIN_MEDIA_VALUES) or _option(queue, "MediaType", *PLAIN_MEDIA_VALUES)
     if plain is None and automatic:
         plain = _option(queue, "media-type", "auto") or _option(queue, "MediaType", "Auto", "Automatic")
     if plain is not None:
@@ -178,13 +181,9 @@ def _manual_tray(value: str) -> bool:
 def _ordinary_automatic_feed(queue: PrinterQueue, options: dict[str, str]) -> bool:
     raw = {key.casefold(): values for key, values in queue.raw_options.items()}
     ipp = queue.ipp_attributes
-    media = (
-        (ipp.get("media-type-supported", []), {"stationery", "plain", "auto"}),
-        (raw.get("media-type", []), {"stationery", "plain", "auto"}),
-        (raw.get("mediatype", []), {"plain", "plainpaper", "auto", "automatic"}),
-    )
-    if any(choices and not allowed.intersection(str(value).lstrip("*").casefold() for value in choices)
-           for choices, allowed in media):
+    media = ipp.get("media-type-supported", []), raw.get("media-type", []), raw.get("mediatype", [])
+    if any(choices and not ORDINARY_MEDIA_VALUES.intersection(str(value).lstrip("*").casefold() for value in choices)
+           for choices in media):
         return False
 
     ppd_sources = raw.get("media-source", []), raw.get("inputslot", [])
