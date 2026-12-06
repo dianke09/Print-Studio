@@ -415,6 +415,107 @@
   margin-bottom: 16rpx;
 }
 
+.settings-group {
+  margin-bottom: 18rpx;
+  padding-bottom: 16rpx;
+  border-bottom: 1rpx solid #e0e9e2;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.setting-row .field-label,
+.layout-disclosure .field-label {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.copy-input {
+  width: 140rpx;
+  text-align: center;
+}
+
+.setting-block {
+  margin-top: 16rpx;
+}
+
+.setting-block .field-label {
+  display: block;
+}
+
+.range-input {
+  margin-top: 10rpx;
+}
+
+.paper-setting {
+  min-height: 68rpx;
+  margin-bottom: 16rpx;
+  padding: 10rpx 16rpx;
+  border-radius: 12rpx;
+  background: #f3f7f3;
+}
+
+.setting-value {
+  color: #153830;
+  font-size: 28rpx;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.layout-settings {
+  margin-top: 16rpx;
+  border: 1rpx solid #dfe8e1;
+  border-radius: 16rpx;
+  background: #f8faf8;
+}
+
+.layout-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  min-height: 88rpx;
+  margin: 0;
+  padding: 12rpx 16rpx;
+  border-radius: 16rpx;
+  color: #153830;
+  background: transparent;
+  text-align: left;
+  line-height: 1.35;
+}
+
+.layout-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #536960;
+  font-size: 24rpx;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layout-chevron {
+  flex: 0 0 auto;
+  width: 10rpx;
+  height: 10rpx;
+  margin-right: 4rpx;
+  border-right: 2rpx solid #426352;
+  border-bottom: 2rpx solid #426352;
+  transform: rotate(45deg);
+}
+
+.layout-chevron-open {
+  transform: rotate(225deg);
+}
+
+.layout-fields {
+  padding: 0 16rpx 16rpx;
+}
+
 .sides-options {
   display: flex;
   gap: 8rpx;
@@ -657,7 +758,8 @@
   .import-file,
   .import-remove,
   .link,
-  .stage-button {
+  .stage-button,
+  .layout-disclosure {
     min-height: 44px;
   }
 }

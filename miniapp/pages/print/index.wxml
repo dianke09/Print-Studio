@@ -159,53 +159,100 @@
           <text class="helper">{{convertedPdf ? convertedPdf.pageCount : asset.pageCount}} 页</text>
         </view>
         <label class="field">
-          <text class="field-label">输出到</text>
-          <picker aria-label="输出到" range="{{printerOptions}}" value="{{printerIndex}}" bindchange="selectPrinter" disabled="{{printBusy || printerLoading}}">
+          <text class="field-label">打印机</text>
+          <picker aria-label="打印机" range="{{printerOptions}}" value="{{printerIndex}}" bindchange="selectPrinter" disabled="{{printBusy || printerLoading}}">
             <view class="input picker"><text class="picker-value">{{printerOptions[printerIndex]}}</text></view>
           </picker>
         </label>
 
-        <view wx:if="{{duplexOptions.length}}" class="field print-sides">
+        <view class="settings-group">
+          <label class="setting-row copy-setting">
+            <text class="field-label">份数</text>
+            <input class="input copy-input" aria-label="份数" type="number" value="{{copies}}" maxlength="2"
+              bindinput="editCopies" disabled="{{printBusy}}"/>
+          </label>
+          <view class="setting-block">
+            <text class="field-label">页码</text>
+            <view class="sides-options">
+              <button class="button side-option {{pageRange === 'all' ? 'side-selected' : 'secondary'}}"
+                bindtap="useAllPages" aria-pressed="{{pageRange === 'all'}}" disabled="{{printBusy}}">全部页</button>
+              <button class="button side-option {{pageRange !== 'all' ? 'side-selected' : 'secondary'}}"
+                bindtap="useCustomPages" aria-pressed="{{pageRange !== 'all'}}" disabled="{{printBusy}}">指定页码</button>
+            </view>
+            <input wx:if="{{pageRange !== 'all'}}" class="input range-input" aria-label="指定页码" value="{{pageRange}}"
+              maxlength="1024" placeholder="例如 1-3,5" bindinput="editPageRange" disabled="{{printBusy}}" />
+          </view>
+        </view>
+
+        <view wx:if="{{colorOptions.length && printerIndex > 0}}" class="field print-choice">
+          <text class="field-label">颜色</text>
+          <view class="sides-options" aria-label="打印颜色">
+            <button wx:for="{{colorOptions}}" wx:key="value" class="button side-option {{colorMode === item.value ? 'side-selected' : 'secondary'}}"
+              data-color="{{item.value}}" bindtap="selectColor" aria-pressed="{{colorMode === item.value}}"
+              disabled="{{printBusy || printerLoading}}">{{item.label}}</button>
+          </view>
+        </view>
+
+        <view wx:if="{{duplexOptions.length && printerIndex > 0}}" class="field print-choice">
           <text class="field-label">单双面</text>
           <view class="sides-options" aria-label="打印单双面">
             <button wx:for="{{duplexOptions}}" wx:key="value" class="button side-option {{duplex === item.value ? 'side-selected' : 'secondary'}}"
               data-duplex="{{item.value}}" bindtap="selectDuplex" aria-pressed="{{duplex === item.value}}" disabled="{{printBusy || printerLoading}}">{{item.label}}</button>
           </view>
-          <text wx:if="{{duplexOptions.length === 1 && duplex === 'simplex'}}" class="helper sides-note">当前队列只提供单面。</text>
+          <text wx:if="{{duplexOptions.length === 1 && duplex === 'simplex'}}" class="helper sides-note">轻印目前只读到单面选项。</text>
         </view>
 
-        <label wx:if="{{comboOptions.length > 2 || (comboOptions.length && !comboIndex)}}" class="field">
-          <text class="field-label">纸张与质量</text>
-          <picker aria-label="纸张与质量" range="{{comboOptions}}" value="{{comboIndex}}" bindchange="selectCombination" disabled="{{printBusy || printerLoading}}">
+        <label wx:if="{{paperLabels.length > 1}}" class="field">
+          <text class="field-label">纸张大小</text>
+          <picker aria-label="纸张大小" range="{{paperLabels}}" value="{{paperIndex}}" bindchange="selectPaper" disabled="{{printBusy || printerLoading}}">
+            <view class="input picker"><text class="picker-value">{{paperLabels[paperIndex]}}</text></view>
+          </picker>
+        </label>
+        <view wx:elif="{{paperLabels.length}}" class="setting-row paper-setting">
+          <text class="field-label">纸张大小</text>
+          <text class="setting-value">{{paperLabels[paperIndex]}}</text>
+        </view>
+
+        <view wx:if="{{orientationOptions.length}}" class="field print-choice">
+          <text class="field-label">方向</text>
+          <view class="sides-options" aria-label="打印方向">
+            <button wx:for="{{orientationOptions}}" wx:key="value" class="button side-option {{orientation === item.value ? 'side-selected' : 'secondary'}}"
+              data-orientation="{{item.value}}" bindtap="selectOrientation" aria-pressed="{{orientation === item.value}}"
+              disabled="{{printBusy || printerLoading}}">{{item.label}}</button>
+          </view>
+        </view>
+
+        <label wx:if="{{printerIndex > 0 && (comboOptions.length > 2 || (comboOptions.length && !comboIndex))}}" class="field">
+          <text class="field-label">介质与质量</text>
+          <picker aria-label="介质与质量" range="{{comboOptions}}" value="{{comboIndex}}" bindchange="selectCombination" disabled="{{printBusy || printerLoading}}">
             <view class="input picker"><text class="picker-value">{{comboSummary || comboOptions[comboIndex]}}</text></view>
           </picker>
         </label>
-        <view wx:elif="{{comboSummary}}" class="combination-summary">
-          <text>纸张与质量</text>
+        <view wx:elif="{{printerIndex > 0 && comboSummary}}" class="combination-summary">
+          <text>介质与质量</text>
           <text class="combination-value">{{comboSummary}}</text>
         </view>
 
-        <view class="form-grid">
-          <label class="field">
-            <text class="field-label">页码</text>
-            <input class="input" aria-label="页码" value="{{pageRange}}" maxlength="1024" placeholder="all 或 1-3,5" bindinput="editPageRange" />
-          </label>
-          <label class="field">
-            <text class="field-label">份数</text>
-            <input class="input" aria-label="份数" type="number" value="{{copies}}" maxlength="2" bindinput="editCopies" />
-          </label>
-          <label class="field">
-            <text class="field-label">排序</text>
-            <picker aria-label="排序" range="{{pageOrders}}" value="{{pageOrderIndex}}" bindchange="selectOrder">
-              <view class="input picker"><text class="picker-value">{{pageOrders[pageOrderIndex]}}</text></view>
-            </picker>
-          </label>
-          <label class="field">
-            <text class="field-label">排版</text>
-            <picker aria-label="排版" range="{{nUpOptions}}" value="{{nUpIndex}}" bindchange="selectNUp">
-              <view class="input picker"><text class="picker-value">{{nUpOptions[nUpIndex]}}</text></view>
-            </picker>
-          </label>
+        <view class="layout-settings">
+          <button class="layout-disclosure" bindtap="toggleLayout" aria-expanded="{{showLayout}}">
+            <text class="field-label">布局与排序</text>
+            <text class="layout-summary">{{nUpOptions[nUpIndex]}} · {{pageOrders[pageOrderIndex]}}</text>
+            <view class="layout-chevron {{showLayout ? 'layout-chevron-open' : ''}}" aria-hidden="true"></view>
+          </button>
+          <view wx:if="{{showLayout}}" class="form-grid layout-fields">
+            <label class="field">
+              <text class="field-label">排序</text>
+              <picker aria-label="排序" range="{{pageOrders}}" value="{{pageOrderIndex}}" bindchange="selectOrder" disabled="{{printBusy}}">
+                <view class="input picker"><text class="picker-value">{{pageOrders[pageOrderIndex]}}</text></view>
+              </picker>
+            </label>
+            <label class="field">
+              <text class="field-label">排版</text>
+              <picker aria-label="排版" range="{{nUpOptions}}" value="{{nUpIndex}}" bindchange="selectNUp" disabled="{{printBusy}}">
+                <view class="input picker"><text class="picker-value">{{nUpOptions[nUpIndex]}}</text></view>
+              </picker>
+            </label>
+          </view>
         </view>
         <view wx:if="{{printerIndex > 0 && (capabilityState === 'unavailable' || capabilityState === 'upgrade') && !printerLoading}}" class="print-capability">
           <text class="field-label">{{capabilityState === 'upgrade' ? '请更新 Mac 上的轻印 Hub' : '当前队列暂无可用的打印设置'}}</text>
@@ -214,7 +261,7 @@
         </view>
         <block wx:else>
           <text wx:if="{{printerIndex > 0 && capabilityState === 'error'}}" class="helper section-note">刷新打印机以重试，或在输出目标选择 PDF 导出。</text>
-          <text wx:elif="{{printerIndex > 0 && capabilityState === 'ready' && !comboIndex}}" class="helper section-note">{{duplex ? '请选择纸张与质量。' : '请选择单双面。'}}</text>
+          <text wx:elif="{{printerIndex > 0 && capabilityState === 'ready' && !comboIndex}}" class="helper section-note">请确认介质与质量。</text>
           <button class="button primary full" bindtap="producePreview" disabled="{{printBusy || transferBusy || (printerIndex > 0 && (printerLoading || capabilityState !== 'ready' || !comboIndex))}}">{{printerIndex > 0 && (printerLoading || capabilityState === 'loading') ? '正在读取打印设置' : (printBusy ? '正在准备' : (printerIndex > 0 ? '生成打印预览' : '生成 PDF 预览'))}}</button>
         </block>
       </view>

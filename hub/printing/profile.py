@@ -32,6 +32,9 @@ PRINT_OPTION_KEYS = {
     "print-quality", "cupsprintquality", "quality", "resolution", "print-scaling",
     "scaling", "fit-to-page", "fitplot",
 }
+PPD_DUPLEX_KEYS = ("Duplex", "JCLDuplex", "EFDuplex", "EFDuplexing", "KD03Duplex")
+SIDE_OPTION_KEYS = {"sides", *(key.casefold() for key in PPD_DUPLEX_KEYS)}
+PRINT_OPTION_KEYS.update(SIDE_OPTION_KEYS)
 MATCH_DEFAULTS = {
     "paper": A4,
     "mediaType": "plain",
@@ -51,9 +54,9 @@ ENUM_FIELDS = {
     "orientation": {"auto", "portrait", "landscape"},
 }
 _A4_SIDES = {
-    "simplex": ("one-sided", "None"),
-    "long": ("two-sided-long-edge", "DuplexNoTumble"),
-    "short": ("two-sided-short-edge", "DuplexTumble"),
+    "simplex": ("one-sided", ("None", "False", "Off")),
+    "long": ("two-sided-long-edge", ("DuplexNoTumble", "LongEdge", "Top")),
+    "short": ("two-sided-short-edge", ("DuplexTumble", "ShortEdge", "Bottom")),
 }
 
 
@@ -78,29 +81,63 @@ def apply_conservative_rules(spec: dict) -> None:
         raise PrintError(422, "UNSUPPORTED_MEDIA", "Photo-L 必须使用手动进纸。")
 
 
-def _option(queue: PrinterQueue, name: str, *allowed: str) -> tuple[str, str] | None:
+def _raw_option(queue: PrinterQueue, name: str, *allowed: str) -> tuple[str, str] | None:
     for key, choices in queue.raw_options.items():
         if key.casefold() == name.casefold():
-            values = {choice.lstrip("*") for choice in choices}
-            return next(((key, value) for value in allowed if value in values), None)
-    values = {str(value) for value in queue.ipp_attributes.get(f"{name.casefold()}-supported", [])}
-    return next(((name, value) for value in allowed if value in values), None)
+            values = {choice.lstrip("*").casefold(): choice.lstrip("*") for choice in choices}
+            return next(((key, values[value.casefold()]) for value in allowed if value.casefold() in values), None)
+    return None
 
 
-def a4_driver_options(queue: PrinterQueue, mode: str) -> dict[str, str]:
-    ipp_sides, ppd_duplex = _A4_SIDES[mode]
-    advertised_paper = queue.ipp_attributes.get("media-supported", [])
-    if advertised_paper and A4 not in advertised_paper:
+def _choices(attributes: dict, key: str) -> set[str]:
+    return {str(value).casefold() for value in attributes.get(key, [])}
+
+
+def _option(queue: PrinterQueue, name: str, *allowed: str) -> tuple[str, str] | None:
+    return _raw_option(queue, name, *allowed) or next(
+        ((name, value) for value in allowed
+         if value.casefold() in _choices(queue.ipp_attributes, f"{name.casefold()}-supported")),
+        None,
+    )
+
+
+def _device_supports_a4(queue: PrinterQueue) -> bool:
+    papers = _choices(queue.device_attributes, "media-supported")
+    media = _choices(queue.device_attributes, "media-type-supported")
+    return bool({A4, "a4"} & papers) and (not media or bool({"stationery", "plain", "auto"} & media))
+
+
+def _a4_sides(queue: PrinterQueue, mode: str, *, automatic: bool) -> tuple[str, str] | None:
+    standard, legacy = _A4_SIDES[mode]
+    local = _choices(queue.ipp_attributes, "sides-supported")
+    if standard in local:
+        return "sides", standard
+    device_support = automatic and _device_supports_a4(queue) and standard in _choices(
+        queue.device_attributes, "sides-supported",
+    )
+    if local and not device_support:
+        return None
+    for key in ("sides", *PPD_DUPLEX_KEYS):
+        option = _raw_option(queue, key, standard, *legacy) if key != "sides" else _raw_option(queue, key, standard)
+        if option:
+            return option
+    return ("sides", standard) if device_support else None
+
+
+def a4_driver_options(queue: PrinterQueue, mode: str, *, automatic: bool = False) -> dict[str, str]:
+    advertised_paper = _choices(queue.ipp_attributes, "media-supported")
+    if advertised_paper and not ({A4, "a4"} & advertised_paper):
         raise ValueError("系统队列未报告支持普通 A4 纸。")
     paper = _option(queue, "media", A4, "A4") or _option(queue, "PageSize", "A4")
+    if paper is None and automatic and _device_supports_a4(queue):
+        paper = ("media", A4)
     if paper is None:
         raise ValueError("无法从当前队列确认普通 A4 纸的选项。")
 
-    advertised_sides = queue.ipp_attributes.get("sides-supported", [])
-    if advertised_sides and ipp_sides not in advertised_sides:
-        raise ValueError("系统队列未报告支持这种出纸方式。")
-    sides = _option(queue, "sides", ipp_sides) or _option(queue, "Duplex", ppd_duplex)
+    sides = _a4_sides(queue, mode, automatic=automatic)
     if sides is None:
+        if queue.ipp_attributes.get("sides-supported"):
+            raise ValueError("系统队列未报告支持这种出纸方式。")
         raise ValueError("无法从当前队列确认这种出纸方式的选项。")
 
     scaling = _option(queue, "print-scaling", "none") or _option(queue, "scaling", "100")
@@ -115,6 +152,8 @@ def a4_driver_options(queue: PrinterQueue, mode: str) -> dict[str, str]:
 
     options = dict((paper, sides, scaling))
     plain = _option(queue, "media-type", "stationery", "plain") or _option(queue, "MediaType", "Plain", "PlainPaper")
+    if plain is None and automatic:
+        plain = _option(queue, "media-type", "auto") or _option(queue, "MediaType", "Auto", "Automatic")
     if plain is not None:
         options[plain[0]] = plain[1]
     elif queue.ipp_attributes.get("media-type-supported"):
@@ -140,9 +179,9 @@ def _ordinary_automatic_feed(queue: PrinterQueue, options: dict[str, str]) -> bo
     raw = {key.casefold(): values for key, values in queue.raw_options.items()}
     ipp = queue.ipp_attributes
     media = (
-        (ipp.get("media-type-supported", []), {"stationery", "plain"}),
-        (raw.get("media-type", []), {"stationery", "plain"}),
-        (raw.get("mediatype", []), {"plain", "plainpaper"}),
+        (ipp.get("media-type-supported", []), {"stationery", "plain", "auto"}),
+        (raw.get("media-type", []), {"stationery", "plain", "auto"}),
+        (raw.get("mediatype", []), {"plain", "plainpaper", "auto", "automatic"}),
     )
     if any(choices and not allowed.intersection(str(value).lstrip("*").casefold() for value in choices)
            for choices, allowed in media):
@@ -168,15 +207,45 @@ def automatic_a4_combinations(queue: PrinterQueue) -> list[dict]:
     """Use only A4 paper and sides explicitly exposed by the local AirPrint queue."""
     if not queue.uri.startswith(("dnssd://", "ipp://", "ipps://")):
         return []
+    colors = {"auto": {}}
+    for name, standard, aliases in (
+        ("mono", "monochrome", ("Gray", "Grayscale", "Mono", "Black", "KGray")),
+        ("color", "color", ("RGB", "CMYK", "Color")),
+    ):
+        choice = _option(queue, "print-color-mode", standard) or _raw_option(queue, "ColorModel", *aliases)
+        if not choice and _device_supports_a4(queue) and standard in _choices(
+            queue.device_attributes, "print-color-mode-supported",
+        ):
+            choice = ("print-color-mode", standard)
+        if choice:
+            colors[name] = dict([choice])
+    quality = {"normal": {}}
+    for name, value in (("draft", "3"), ("high", "5")):
+        choice = _option(queue, "print-quality", value)
+        if choice:
+            quality[name] = dict([choice])
+
     combinations = []
     for mode in _A4_SIDES:
-        spec = {**MATCH_DEFAULTS, "orientation": "portrait", "duplex": mode}
         try:
-            options = a4_driver_options(queue, mode)
-            if _ordinary_automatic_feed(queue, options):
-                combinations.append(_validate_combination(spec, options, queue))
-        except (ValueError, PrintError):
+            options = a4_driver_options(queue, mode, automatic=True)
+        except ValueError:
             continue
+        if not _ordinary_automatic_feed(queue, options):
+            continue
+        for orientation in ("portrait", "landscape"):
+            for color, color_options in colors.items():
+                for quality_name, quality_options in quality.items():
+                    spec = {
+                        **MATCH_DEFAULTS, "orientation": orientation, "duplex": mode,
+                        "colorMode": color, "quality": quality_name,
+                    }
+                    try:
+                        combinations.append(_validate_combination(
+                            spec, {**options, **color_options, **quality_options}, queue, automatic=True,
+                        ))
+                    except (ValueError, PrintError):
+                        continue
     return combinations
 
 
@@ -234,7 +303,7 @@ def _parse_combination(item: dict, queue: PrinterQueue) -> dict:
     return _validate_combination(spec, options, queue)
 
 
-def _validate_combination(spec: dict, options: dict, queue: PrinterQueue) -> dict:
+def _validate_combination(spec: dict, options: dict, queue: PrinterQueue, *, automatic: bool = False) -> dict:
     if not isinstance(spec, dict) or set(spec) != set(MATCH_DEFAULTS):
         raise ValueError("A combination must describe every capability field")
     if type(spec["borderless"]) is not bool or any(
@@ -257,6 +326,13 @@ def _validate_combination(spec: dict, options: dict, queue: PrinterQueue) -> dic
         ):
             raise ValueError("Invalid measured CUPS option")
         validate_option(key, value)
+        name = key.casefold()
+        if automatic and name in {"sides", "media", "print-color-mode"} and any(
+            value.casefold() in _choices(attributes, name + "-supported")
+            for attributes in (queue.ipp_attributes, queue.device_attributes)
+        ):
+            normalized[name] = value
+            continue
         choices = discovered.get(key.casefold())
         if choices is not None and value not in {choice.lstrip("*") for choice in choices}:
             raise ValueError("Measured CUPS value is no longer present in the queue")
@@ -282,7 +358,7 @@ def _validate_combination(spec: dict, options: dict, queue: PrinterQueue) -> dic
         raise ValueError("Conflicting printer-side scaling options")
     if not {"media", "pagesize"}.intersection(normalized):
         raise ValueError("A measured option must specify queue paper")
-    if not {"sides", "duplex"}.intersection(normalized):
+    if not SIDE_OPTION_KEYS.intersection(normalized):
         raise ValueError("A measured option must specify queue sides")
     option_formats = {
         "sides": {"simplex": "one-sided", "long": "two-sided-long-edge", "short": "two-sided-short-edge"},

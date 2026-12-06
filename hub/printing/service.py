@@ -7,12 +7,14 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event
 from uuid import UUID, uuid4, uuid5
 
 from .cups import CUPSAdapter
+from .device_capabilities import read_device_attributes
 from .profile import (
     PHOTO_L,
     PHOTO_MEDIA,
@@ -157,6 +159,7 @@ class PrintService:
         self.database_path = Path(database_path)
         self.profile_path = Path(profile_path) if profile_path is not None else None
         self.adapter = adapter if adapter is not None else CUPSAdapter()
+        self._device_capabilities: dict[str, tuple[str, float, dict[str, list[str]]]] = {}
         self.spool_dir = self.database_path.parent / "print-spool"
         self.spool_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self._connection() as connection:
@@ -180,6 +183,11 @@ class PrintService:
             self.profile_path, queue, require_airprint=airprint,
         )
         reported = automatic_a4_combinations(queue) if airprint else []
+        modes = {item["spec"]["duplex"] for item in reported}
+        if airprint and not {"long", "short"}.issubset(modes):
+            device = self._read_device_capabilities(queue)
+            if device:
+                reported = automatic_a4_combinations(replace(queue, device_attributes=device))
         automatic = [
             item for item in reported
             if not any(item["spec"] == verified["spec"] for verified in combinations)
@@ -215,6 +223,14 @@ class PrintService:
             "rawOptions": queue.raw_options,
             "printerStateReasons": reasons,
         }
+
+    def _read_device_capabilities(self, queue: PrinterQueue) -> dict[str, list[str]]:
+        cached = self._device_capabilities.get(queue.name)
+        if cached is not None and cached[0] == queue.uri and cached[1] > time.monotonic():
+            return cached[2]
+        attributes = read_device_attributes(queue.uri)
+        self._device_capabilities[queue.name] = (queue.uri, time.monotonic() + (20 if attributes else 4), attributes)
+        return attributes
 
     def list_printers(self) -> list[dict]:
         return self.printer_inventory()["printers"]

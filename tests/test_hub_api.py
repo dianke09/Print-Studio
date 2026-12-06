@@ -193,7 +193,10 @@ def test_airprint_a4_automatic_duplex_dispatch_revalidates_capabilities(tmp_path
         assert printer["capabilityState"] == caps["capabilityState"] == "automatic"
         assert printer["verifiedCombinations"] == caps["verifiedCombinations"] == []
         assert printer["automaticCombinations"] == caps["automaticCombinations"]
-        choices = {item["spec"]["duplex"]: item["spec"] for item in caps["automaticCombinations"]}
+        choices = {
+            item["spec"]["duplex"]: item["spec"] for item in caps["automaticCombinations"]
+            if item["spec"]["orientation"] == "portrait"
+        }
         assert choices.keys() == {"simplex", "long", "short"}
 
         source = (FIXTURES / "p0-print-a4.pdf").read_bytes()

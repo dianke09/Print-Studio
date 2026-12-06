@@ -42,6 +42,7 @@ class PrinterQueue:
     queue_state: str
     default: bool = False
     ipp_attributes: dict[str, list[str | int | bool]] = field(default_factory=dict)
+    device_attributes: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def id(self) -> str:

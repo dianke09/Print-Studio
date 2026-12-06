@@ -170,15 +170,27 @@ def test_unverified_profile_cannot_print(tmp_path):
     assert unsupported.value.code == "PRINT_CAPABILITY_UNVERIFIED"
 
 
-def test_saved_a4_options_and_version_take_priority_over_queue_presets(tmp_path, monkeypatch):
+def test_saved_single_side_can_use_device_reported_duplex_without_rewriting_profile(tmp_path, monkeypatch):
     mock = MockPrinterAdapter()
     mock.queue = replace(mock.queue, ipp_attributes={
         "media-supported": [A4],
-        "sides-supported": ["one-sided", "two-sided-long-edge"],
+        "sides-supported": ["one-sided"],
         "print-scaling-supported": ["none"],
     })
     adapter = CUPSAdapter()
     monkeypatch.setattr(adapter, "discover_status", lambda: ([mock.queue], "ready"))
+    probed = []
+
+    def read_device(uri):
+        probed.append(uri)
+        return {
+            "media-supported": [A4],
+            "media-type-supported": ["stationery"],
+            "sides-supported": ["one-sided", "two-sided-long-edge", "two-sided-short-edge"],
+            "print-color-mode-supported": ["monochrome", "color"],
+        }
+
+    monkeypatch.setattr("hub.printing.service.read_device_attributes", read_device)
     profile = mock_capability_profile(mock)
     verified = profile["verifiedCombinations"][0]
     verified["spec"]["orientation"] = "portrait"
@@ -191,10 +203,16 @@ def test_saved_a4_options_and_version_take_priority_over_queue_presets(tmp_path,
     caps = service.capabilities(mock.queue.id)
     assert caps["capVersion"] == version != "unverified"
     assert caps["capabilityState"] == "verified"
-    assert [item["spec"]["duplex"] for item in caps["automaticCombinations"]] == ["long"]
+    assert {item["spec"]["duplex"] for item in caps["automaticCombinations"]} == {"simplex", "long", "short"}
+    assert not any(item["spec"] == verified["spec"] for item in caps["automaticCombinations"])
     assert service.prepare_options(mock.queue.id, verified["spec"], version) == verified["options"]
     long_edge = {**verified["spec"], "duplex": "long"}
     assert service.prepare_options(mock.queue.id, long_edge, version)["sides"] == "two-sided-long-edge"
+    short_edge = {**verified["spec"], "duplex": "short", "orientation": "landscape", "colorMode": "mono"}
+    options = service.prepare_options(mock.queue.id, short_edge, version)
+    assert options["sides"] == "two-sided-short-edge"
+    assert options["print-color-mode"] == "monochrome"
+    assert probed == [mock.queue.uri]
     assert profile_path.read_bytes() == profile_contents
 
 

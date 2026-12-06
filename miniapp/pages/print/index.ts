@@ -48,12 +48,26 @@ interface ImportRow {
 }
 
 type Duplex = VerifiedSpec['duplex']
+type Orientation = VerifiedSpec['orientation']
+type PrimarySettings = Pick<VerifiedSpec, 'paper' | 'duplex' | 'orientation' | 'colorMode'>
 type CapabilityState = 'none' | 'loading' | 'ready' | 'unavailable' | 'upgrade' | 'error'
 
 const duplexChoices = [
   { value: 'simplex', label: '单面' },
   { value: 'long', label: '长边双面' },
   { value: 'short', label: '短边双面' },
+] as const
+
+const orientationChoices = [
+  { value: 'portrait', label: '纵向' },
+  { value: 'landscape', label: '横向' },
+  { value: 'auto', label: '自动' },
+] as const
+
+const colorChoices = [
+  { value: 'auto', label: '自动' },
+  { value: 'mono', label: '黑白' },
+  { value: 'color', label: '彩色' },
 ] as const
 
 const defaultSpec: VerifiedSpec = {
@@ -66,6 +80,26 @@ const defaultSpec: VerifiedSpec = {
   scale: 'fit',
   quality: 'normal',
   borderless: false,
+}
+
+const preferredPrintSpec: VerifiedSpec = { ...defaultSpec, orientation: 'portrait' }
+const pdfCombinations = orientationChoices.map(({ value }) => ({
+  spec: { ...defaultSpec, orientation: value },
+  options: {},
+}))
+
+const emptyPrintControls = {
+  paperLabels: [] as string[],
+  paperIndex: -1,
+  duplex: '' as Duplex | '',
+  duplexOptions: [] as (typeof duplexChoices)[number][],
+  orientation: '' as Orientation | '',
+  orientationOptions: [] as (typeof orientationChoices)[number][],
+  colorMode: '',
+  colorOptions: [] as (typeof colorChoices)[number][],
+  comboOptions: [] as string[],
+  comboIndex: 0,
+  comboSummary: '',
 }
 
 const jobStates: Record<string, string> = {
@@ -95,9 +129,21 @@ const printerStates: Record<string, string> = {
   unknown: '状态未知',
 }
 
-const colorLabels: Record<string, string> = { auto: '自动', mono: '黑白', color: '彩色' }
 const qualityLabels: Record<string, string> = { draft: '草稿质量', normal: '标准质量', high: '高质量' }
 const trayLabels: Record<string, string> = { auto: '自动进纸', manual: '手动进纸' }
+const scaleLabels: Record<string, string> = { fit: '适合纸张', actual: '实际尺寸', custom: '自定缩放' }
+const paperLabels: Record<string, string> = {
+  iso_a4_210x297mm: 'A4',
+  iso_a5_148x210mm: 'A5',
+  iso_a6_105x148mm: 'A6',
+  jis_b5_182x257mm: 'B5（JIS）',
+  jis_b6_128x182mm: 'B6（JIS）',
+  'na_letter_8.5x11in': 'Letter',
+  'na_index-4x6_4x6in': '4R（4 × 6 英寸）',
+  'om_photo-4r_102x152mm': '4R（102 × 152 毫米）',
+  na_5x7_5x7in: '5R',
+  'oe_photo-l_3.5x5in': 'Photo-L',
+}
 
 function printerStatus(printer: Printer): string {
   if (printer.queueStatus === 'stopped' || printer.queueStatus === 'paused') return '队列已暂停'
@@ -229,39 +275,61 @@ function uuid(): Promise<string> {
   })
 }
 
-function choiceLabel(spec: VerifiedSpec): string {
+function mediaLabel(spec: VerifiedSpec): string {
+  return spec.mediaType === 'plain' ? '普通纸' : spec.mediaType === 'recycled' ? '再生纸' : spec.mediaType
+}
+
+function advancedLabel(spec: VerifiedSpec): string {
   return [
-    spec.paper.replace(/^iso_a4_210x297mm$/, 'A4'),
-    spec.mediaType === 'plain' ? '普通纸' : spec.mediaType,
+    mediaLabel(spec),
     trayLabels[spec.tray] ?? spec.tray,
-    colorLabels[spec.colorMode] ?? spec.colorMode,
-    spec.orientation === 'landscape' ? '横向' : spec.orientation === 'portrait' ? '纵向' : '自动方向',
-    spec.scale === 'actual' ? '实际尺寸' : '适合纸张',
     qualityLabels[spec.quality] ?? spec.quality,
+    scaleLabels[spec.scale] ?? spec.scale,
     spec.borderless ? '无边距' : '有边距',
-  ].join(' / ')
+  ].join(' · ')
 }
 
 function matchingCombination(left: VerifiedSpec, right: VerifiedSpec): boolean {
   return (Object.keys(defaultSpec) as (keyof VerifiedSpec)[]).every((field) => left[field] === right[field])
 }
 
-function ordinaryA4(spec: VerifiedSpec): boolean {
-  return spec.paper === defaultSpec.paper && spec.mediaType === 'plain' && spec.tray === 'auto' && spec.colorMode === 'auto'
-    && spec.scale === 'fit' && spec.quality === 'normal' && !spec.borderless
-    && spec.orientation !== 'landscape'
+const primaryFields = ['paper', 'duplex', 'orientation', 'colorMode'] as const
+
+function matchingPrimary(left: PrimarySettings, right: PrimarySettings): boolean {
+  return primaryFields.every((field) => left[field] === right[field])
+}
+
+function closestPrimary(options: typeof combinations, desired: PrimarySettings): VerifiedSpec | undefined {
+  const count = (spec: VerifiedSpec, target: PrimarySettings) =>
+    primaryFields.filter((field) => spec[field] === target[field]).length
+  const rank = (spec: VerifiedSpec) =>
+    10 * count(spec, desired) + 2 * count(spec, preferredPrintSpec) + Number(spec.orientation === 'auto')
+  const sorted = [...options].sort((a, b) => rank(b.spec) - rank(a.spec))
+  return sorted[0]?.spec
+}
+
+function availablePapers(): string[] {
+  return [...new Set(combinations.map(({ spec }) => spec.paper))]
+}
+
+function nonDefaultDetails(spec: VerifiedSpec): string[] {
+  const details: string[] = []
+  if (spec.tray !== 'auto') details.push(trayLabels[spec.tray] ?? spec.tray)
+  if (spec.scale !== 'fit') details.push(scaleLabels[spec.scale] ?? spec.scale)
+  if (spec.borderless) details.push('无边距')
+  return details
+}
+
+function advancedSummary(spec: VerifiedSpec): string {
+  return [mediaLabel(spec), qualityLabels[spec.quality] ?? spec.quality, ...nonDefaultDetails(spec)].join(' · ')
 }
 
 function compactCombo(spec: VerifiedSpec): string {
-  const paper = spec.paper.replace(/^iso_a4_210x297mm$/, 'A4')
-  const media = spec.mediaType === 'plain' ? '普通纸' : spec.mediaType
-  const orientation = { auto: '自动方向', portrait: '纵向', landscape: '横向' }[spec.orientation]
-  const details = [paper + ' ' + media, orientation]
-  if (spec.colorMode !== 'auto') details.push(colorLabels[spec.colorMode] ?? spec.colorMode)
+  const orientation = spec.orientation === 'auto' ? '自动方向' : orientationChoices.find(({ value }) => value === spec.orientation)?.label
+  const details = [`${paperLabels[spec.paper] ?? spec.paper} ${mediaLabel(spec)}`, orientation]
+  if (spec.colorMode !== 'auto') details.push(colorChoices.find(({ value }) => value === spec.colorMode)?.label ?? spec.colorMode)
   if (spec.quality !== 'normal') details.push(qualityLabels[spec.quality] ?? spec.quality)
-  if (spec.tray !== 'auto') details.push(trayLabels[spec.tray] ?? spec.tray)
-  if (spec.scale === 'actual') details.push('实际尺寸')
-  if (spec.borderless) details.push('无边距')
+  details.push(...nonDefaultDetails(spec))
   return details.join(' · ')
 }
 
@@ -326,11 +394,8 @@ Page({
     printerMessage: '',
     printerDiagnostic: '',
     capabilityState: 'none' as CapabilityState,
-    duplex: '' as Duplex | '',
-    duplexOptions: [] as (typeof duplexChoices)[number][],
-    comboOptions: [] as string[],
-    comboIndex: 0,
-    comboSummary: '',
+    ...emptyPrintControls,
+    showLayout: false,
     printBusy: false,
     ready: null as PrintPreview | null,
     readyImage: '',
@@ -483,7 +548,7 @@ Page({
       else if (selectedId) {
         await this.loadCapabilities(0)
         if (companion === device) this.setData({ printMessage: '先前选择的打印队列已不可用，已切换为 PDF 导出。' })
-      }
+      } else await this.loadCapabilities(0, true)
     } catch (error) {
       if (companion !== device) return
       if (error instanceof HubError && error.status === 401) {
@@ -535,11 +600,8 @@ Page({
       printerMessage: '',
       printerDiagnostic: '',
       capabilityState: 'none',
-      duplex: '',
-      duplexOptions: [],
-      comboOptions: [],
-      comboIndex: 0,
-      comboSummary: '',
+      ...emptyPrintControls,
+      showLayout: false,
       hasPrinter: false,
       asset: null,
       convertedPdf: null,
@@ -1058,16 +1120,18 @@ Page({
   async loadCapabilities(index: number, preserveSelection = false) {
     const device = companion
     const printer = printerList[index - 1]
-    const reviewing = preserveSelection && this.data.duplexOptions.length > 0
-    const previous = reviewing ? this.selectedCombination()?.spec : undefined
-    const previousDuplex = reviewing ? this.data.duplex : ''
+    const previous = preserveSelection ? this.selectedCombination()?.spec : undefined
+    const previousPrimary = preserveSelection ? this.primarySettings() : undefined
     connectedCapVersion = ''
-    combinations = []
+    combinations = printer ? [] : pdfCombinations
     this.setData({
       printerIndex: index, capabilityState: printer ? 'loading' : 'none',
-      duplex: '', duplexOptions: [], comboIndex: 0, comboOptions: [], comboSummary: '', printMessage: '',
+      ...emptyPrintControls, printMessage: '',
     })
-    if (!printer) return
+    if (!printer) {
+      this.setPrintControls(previousPrimary ?? defaultSpec, previous)
+      return
+    }
     this.setData({ printBusy: true })
     try {
       const capability: Capability = printer.verifiedCombinations === undefined
@@ -1083,17 +1147,10 @@ Page({
       }
       connectedCapVersion = capability.capVersion
       combinations = available
-      const options = duplexChoices.filter(({ value }) => combinations.some(({ spec }) => spec.duplex === value))
-      if (options.length === 0) throw new Error('Mac 没有返回可用的单双面选项，请刷新打印机。')
-      const duplex = reviewing
-        ? (options.some(({ value }) => value === previousDuplex) ? previousDuplex : '')
-        : options[0].value
-      this.setData({ capabilityState: 'ready', duplexOptions: options })
-      this.setDuplexSelection(duplex, previous, !reviewing)
-      if (reviewing && !duplex) {
-        this.setData({ printMessage: '先前使用的单双面方式已变化。请选择当前可用的方式。' })
-      } else if (reviewing && this.data.comboIndex === 0) {
-        this.setData({ printMessage: '请从当前可用的打印选项中重新选择。' })
+      this.setData({ capabilityState: 'ready' })
+      this.setPrintControls(previousPrimary ?? preferredPrintSpec, previous, !previousPrimary)
+      if (previousPrimary && !this.data.comboIndex) {
+        this.setData({ printMessage: '队列选项已变化，请确认当前打印设置。' })
       }
     } catch (error) {
       if (device === companion && index === this.data.printerIndex) {
@@ -1104,33 +1161,80 @@ Page({
     }
   },
 
-  selectedCombination() {
-    return combinations.filter(({ spec }) => spec.duplex === this.data.duplex)[this.data.comboIndex - 1]
+  primarySettings(): PrimarySettings | undefined {
+    const { colorMode, duplex, orientation, paperIndex } = this.data
+    const paper = availablePapers()[paperIndex]
+    if (paper && duplex && orientation && colorMode) return { paper, duplex, orientation, colorMode }
+    return undefined
   },
 
-  setDuplexSelection(duplex: Duplex | '', preferred?: VerifiedSpec, defaultFirst = true) {
-    const filtered = combinations.filter(({ spec }) => spec.duplex === duplex)
+  selectedCombination() {
+    const current = this.primarySettings()
+    return current && combinations.filter(({ spec }) => matchingPrimary(spec, current))[this.data.comboIndex - 1]
+  },
+
+  setPrintControls(desired: PrimarySettings, preferred?: VerifiedSpec, chooseDefault = true) {
+    const choice = closestPrimary(combinations, desired)
+    if (!choice) return
+    const papers = availablePapers()
+    const forPaper = combinations.filter(({ spec }) => spec.paper === choice.paper)
+    const filtered = forPaper.filter(({ spec }) => matchingPrimary(spec, choice))
     let index = preferred ? filtered.findIndex(({ spec }) => matchingCombination(spec, preferred)) : -1
-    if (index < 0 && defaultFirst) {
-      index = filtered.findIndex(({ spec }) => ordinaryA4(spec))
-      if (index < 0 && filtered.length === 1) index = 0
+    if (index < 0 && chooseDefault) {
+      index = filtered.findIndex(({ spec }) => spec.mediaType === 'plain' && spec.quality === 'normal'
+        && spec.tray === 'auto' && spec.scale === 'fit' && !spec.borderless)
+      if (index < 0) index = 0
     }
     const selected = filtered[index]?.spec
     this.setData({
-      duplex,
-      comboOptions: filtered.length > 0 ? ['选择打印设置', ...filtered.map(({ spec }) => choiceLabel(spec))] : [],
+      paperLabels: papers.map((paper) => paperLabels[paper] ?? paper),
+      paperIndex: papers.indexOf(choice.paper),
+      duplex: choice.duplex,
+      duplexOptions: duplexChoices.filter(({ value }) => forPaper.some(({ spec }) => spec.duplex === value)),
+      orientation: choice.orientation,
+      orientationOptions: orientationChoices.filter(({ value }) => forPaper.some(({ spec }) => spec.orientation === value)),
+      colorMode: choice.colorMode,
+      colorOptions: colorChoices.filter(({ value }) => forPaper.some(({ spec }) => spec.colorMode === value)),
+      comboOptions: ['选择介质与质量', ...filtered.map(({ spec }) => advancedLabel(spec))],
       comboIndex: index + 1,
-      comboSummary: selected ? compactCombo(selected) : '',
+      comboSummary: selected ? advancedSummary(selected) : '',
     })
   },
 
-  selectDuplex(event: WechatMiniprogram.CustomEvent) {
+  selectPrintSetting(field: keyof PrimarySettings, value: string) {
     if (this.data.printBusy || this.data.printerLoading) return
-    const option = this.data.duplexOptions.find(({ value }) => value === event.currentTarget.dataset.duplex)
-    if (!option || this.data.duplex === option.value) return
+    const current = this.primarySettings()
+    if (!current || current[field] === value) return
+    const candidates = combinations.filter(({ spec }) => spec[field] === value
+      && (field === 'paper' || spec.paper === current.paper))
+    const desired = { ...current, [field]: value }
+    const choice = closestPrimary(candidates, desired)
+    if (!choice) return
     const previous = this.selectedCombination()?.spec
-    this.setDuplexSelection(option.value, previous ? { ...previous, duplex: option.value } : undefined)
-    this.setData({ printMessage: '' })
+    const preferred = previous && {
+      ...previous, paper: choice.paper, duplex: choice.duplex,
+      orientation: choice.orientation, colorMode: choice.colorMode,
+    }
+    this.setPrintControls(choice, preferred)
+    const adjusted = primaryFields.some((key) => key !== field && current[key] !== choice[key])
+    this.setData({ printMessage: adjusted ? '其他选项已按当前纸张和队列能力调整，请核对。' : '' })
+  },
+
+  selectPaper(event: WechatMiniprogram.PickerChange) {
+    const paper = availablePapers()[Number(event.detail.value)]
+    if (paper) this.selectPrintSetting('paper', paper)
+  },
+
+  selectDuplex(event: WechatMiniprogram.CustomEvent) {
+    this.selectPrintSetting('duplex', event.currentTarget.dataset.duplex)
+  },
+
+  selectOrientation(event: WechatMiniprogram.CustomEvent) {
+    this.selectPrintSetting('orientation', event.currentTarget.dataset.orientation)
+  },
+
+  selectColor(event: WechatMiniprogram.CustomEvent) {
+    this.selectPrintSetting('colorMode', event.currentTarget.dataset.color)
   },
 
   selectCombination(event: WechatMiniprogram.PickerChange) {
@@ -1139,7 +1243,19 @@ Page({
     if (!Number.isInteger(index) || index < 0 || index >= this.data.comboOptions.length) return
     this.setData({ comboIndex: index, printMessage: '' })
     const selected = this.selectedCombination()?.spec
-    this.setData({ comboSummary: selected ? compactCombo(selected) : '' })
+    this.setData({ comboSummary: selected ? advancedSummary(selected) : '' })
+  },
+
+  toggleLayout() {
+    this.setData({ showLayout: !this.data.showLayout })
+  },
+
+  useAllPages() {
+    this.setData({ pageRange: 'all' })
+  },
+
+  useCustomPages() {
+    if (this.data.pageRange === 'all') this.setData({ pageRange: '' })
   },
 
   editCopies(event: WechatMiniprogram.Input) {
@@ -1188,12 +1304,17 @@ Page({
       this.setData({ printMessage: '份数应为 1 至 99。' })
       return
     }
+    const pageRange = this.data.pageRange.trim()
+    if (!pageRange) {
+      this.setData({ printMessage: '请输入要打印的页码，或选择全部页。' })
+      return
+    }
     const spec: PrintSpec = {
-      ...(printer ? combination.spec : defaultSpec),
+      ...(!pdfOnly && combination ? combination.spec : defaultSpec),
       ...(printer ? { printerId: printer.id } : {}),
       copies,
       collate: true,
-      pageRange: this.data.pageRange.trim(),
+      pageRange,
       pageOrder: this.data.pageOrderIndex === 0 ? 'asc' : 'desc',
       nUp: ([1, 2, 4] as const)[this.data.nUpIndex],
       marginMm: [5, 5, 5, 5],

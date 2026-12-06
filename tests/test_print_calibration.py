@@ -62,11 +62,51 @@ def test_automatic_a4_derives_only_supported_ordinary_ipp_modes():
     combinations = automatic_a4_combinations(queue)
     assert combinations == [
         {
-            "spec": {**MATCH_DEFAULTS, "orientation": "portrait", "duplex": mode},
+            "spec": {**MATCH_DEFAULTS, "orientation": orientation, "duplex": mode},
             "options": {"media": A4, "sides": sides, "media-type": "stationery", "print-scaling": "none"},
         }
         for mode, sides in (("simplex", "one-sided"), ("long", "two-sided-long-edge"))
+        for orientation in ("portrait", "landscape")
     ]
+
+
+def test_automatic_a4_prefers_advertised_standard_ipp_sides_over_generic_cups_options():
+    queue = replace(FakeCUPS().queue, raw_options={"sides": ["*one-sided"]})
+    matching = [
+        item["options"] for item in automatic_a4_combinations(queue)
+        if item["spec"]["duplex"] == "long"
+    ]
+    assert matching and all(item["sides"] == "two-sided-long-edge" for item in matching)
+
+
+def test_automatic_a4_recognizes_mac_ppd_duplex_aliases_with_automatic_media():
+    queue = replace(FakeCUPS().queue, ipp_attributes={}, raw_options={
+        "PageSize": ["*A4"],
+        "EFDuplexing": ["*False", "LongEdge", "Bottom"],
+        "MediaType": ["*Auto", "Glossy"],
+        "ColorModel": ["*RGB", "Gray"],
+    })
+    combos = automatic_a4_combinations(queue)
+    short, = [item for item in combos if (
+        item["spec"]["duplex"], item["spec"]["orientation"], item["spec"]["colorMode"],
+    ) == ("short", "landscape", "mono")]
+    assert short["options"] == {
+        "PageSize": "A4", "EFDuplexing": "Bottom", "MediaType": "Auto",
+        "ColorModel": "Gray", "scaling": "100",
+    }
+
+
+def test_automatic_a4_device_fallback_requires_an_a4_ordinary_media_signal():
+    queue = FakeCUPS().queue
+    attributes = {
+        "sides-supported": ["two-sided-short-edge"],
+        "media-supported": ["na_letter_8.5x11in"],
+    }
+    assert all(
+        item["spec"]["duplex"] != "short" for item in automatic_a4_combinations(
+            replace(queue, device_attributes=attributes),
+        )
+    )
 
 
 @pytest.mark.parametrize("overrides", [
@@ -206,7 +246,7 @@ def test_advertised_ppd_paper_and_edge_can_be_tested_with_legacy_scaling(tmp_pat
     assert "100 mm 参考线" in capsys.readouterr().out
     assert read_verified_profile(profile, adapter.queue, require_airprint=True)[0] != "unverified"
     automatic = automatic_a4_combinations(adapter.queue)
-    assert [item["spec"]["duplex"] for item in automatic] == ["simplex", "short"]
+    assert {item["spec"]["duplex"] for item in automatic} == {"simplex", "short"}
     assert all(item["spec"]["scale"] == "fit" for item in automatic)
     assert automatic[-1]["options"] == adapter.submits[0][2]
 
